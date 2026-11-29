@@ -7,7 +7,7 @@ import { Ctx, alignLines, placeAxis, type OverlayCtx, type Placed } from './fram
 import { CubeAlert, EventAlert } from './alerts';
 import { EditorBackdrop, EditorPanel } from './editor';
 import { HistoryPanel } from './history';
-import { BossBar, KinaRate, Meter, PetFarm, PvpPanel, Skills, StatusPill } from './widgets';
+import { AbyssRate, BossBar, Meter, PetFarm, PvpPanel, Skills, StatusPill } from './widgets';
 import './overlay.css';
 
 export default function Overlay() {
@@ -79,7 +79,7 @@ export default function Overlay() {
     <BossBar />
     <StatusPill />
     <PetFarm />
-    <KinaRate />
+    <AbyssRate />
     <PvpPanel />
     <CubeAlert test={cubeTest} />
     <EventAlert test={reminderTest} />

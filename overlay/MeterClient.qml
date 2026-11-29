@@ -31,34 +31,35 @@ Item {
         onTriggered: client.liveCubes = client.liveCubes.filter(c => Date.now() - c.at < 300000)
     }
 
-    // Kina picked up this session (daemon/src/kina.rs states the balance): only rises
+    // Abyss points earned this session (daemon/src/abyss.rs states the total): only rises
     // are counted, so spending doesn't sink the rate. A session ends 5 minutes after its last gain.
-    // shortcut: a switch to a richer character counts as a gain; drop the session on a character change if that bites.
-    property real kinaBalance: -1
-    // Kina toward today's gain limit (1,000,000; resets 04:00); -1 before the game states it.
-    property real kinaDaily: -1
-    property real kinaGained: 0
-    property real kinaFirst: 0
-    property real kinaStartMs: 0
-    property real kinaLastMs: 0
-    // Ends the session: the next kina picked up starts a new one.
-    function resetKina() {
-        kinaGained = 0;
-        kinaFirst = 0;
-        kinaStartMs = kinaLastMs = 0;
+    // shortcut: a switch to a character with more points counts as a gain; drop the session on a character change if that bites.
+    property real abyssBalance: -1
+    // Points toward the game's limit (4,500,000 when found), and the limit; -1 before the game states them.
+    property real abyssProgress: -1
+    property real abyssLimit: -1
+    property real abyssGained: 0
+    property real abyssFirst: 0
+    property real abyssStartMs: 0
+    property real abyssLastMs: 0
+    // Ends the session: the next points earned start a new one.
+    function resetAbyss() {
+        abyssGained = 0;
+        abyssFirst = 0;
+        abyssStartMs = abyssLastMs = 0;
     }
-    function onKina(balance) {
+    function onAbyss(balance) {
         const now = Date.now();
-        const delta = kinaBalance < 0 ? 0 : balance - kinaBalance;
-        kinaBalance = balance;
+        const delta = abyssBalance < 0 ? 0 : balance - abyssBalance;
+        abyssBalance = balance;
         if (delta <= 0) return;
-        if (now - kinaLastMs > 5 * 60 * 1000) {
-            kinaGained = 0;
-            kinaFirst = delta;
-            kinaStartMs = now;
+        if (now - abyssLastMs > 5 * 60 * 1000) {
+            abyssGained = 0;
+            abyssFirst = delta;
+            abyssStartMs = now;
         }
-        kinaGained += delta;
-        kinaLastMs = now;
+        abyssGained += delta;
+        abyssLastMs = now;
     }
 
     readonly property var players: state ? state.players : []
@@ -93,7 +94,7 @@ Item {
         sock.flush();
     }
 
-    function reset() { send({ cmd: "reset" }); resetKina(); }
+    function reset() { send({ cmd: "reset" }); resetAbyss(); }
     function setTargetMode(mode) { send({ cmd: "targetMode", mode: mode }); }
     function focus(id) { send({ cmd: "focus", id: id }); }
     function requestHistory() { send({ cmd: "history", limit: 100000 }); }
@@ -123,9 +124,10 @@ Item {
         case "characters":
             client.characters = msg;
             break;
-        case "kina":
-            client.kinaDaily = msg.daily;
-            client.onKina(msg.balance);
+        case "abyss":
+            client.abyssProgress = msg.progress;
+            client.abyssLimit = msg.limit;
+            client.onAbyss(msg.balance);
             break;
         case "pvp":
             client.pvp = msg.enemies;

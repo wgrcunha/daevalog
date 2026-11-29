@@ -1,7 +1,7 @@
 # Daevalog for Windows
 
 Windows 10/11 **x64** gets the same Daevalog as Linux: the widgets drawn over the
-game (meter, skills, boss HP, ping, history, pet souls, kina/s, PvP, hidden cube
+game (meter, skills, boss HP, ping, history, pet souls, abyss points, PvP, hidden cube
 alerts and event reminders), Customize to place them, and the app window (Characters,
 Pets, Map, Analytics, Notifications). Same look, same settings, same capture and
 parser (`aion2-meterd`); only how it's drawn differs (a Tauri webview instead of

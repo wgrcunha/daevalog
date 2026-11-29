@@ -1,7 +1,7 @@
 //! One actor owns capture and the shared state both webviews (the app window
 //! and the in-game overlay) read. Webviews poll its coalesced snapshot.
 use crate::backend::{self, Backend};
-use crate::model::Kina;
+use crate::model::Abyss;
 use crate::preferences::Preferences;
 use crate::settings;
 use serde::{Deserialize, Serialize};
@@ -25,7 +25,7 @@ pub struct Snapshot {
     pub characters: Value,
     /// The enemy players around you (daemon/src/pvp.rs).
     pub pvp: Value,
-    pub kina: Kina,
+    pub abyss: Abyss,
     /// Saved fights' summaries, newest first. Every fight for Analytics: too big
     /// to copy with each meter update, so it's fetched apart (`history`) when
     /// `history_revision` changes.
@@ -68,7 +68,7 @@ impl Default for Snapshot {
             pets: Value::Null,
             characters: Value::Null,
             pvp: json!([]),
-            kina: Kina::default(),
+            abyss: Abyss::default(),
             history: Arc::new(json!([])),
             history_revision: 0,
             fight: Value::Null,
@@ -274,7 +274,7 @@ impl Actor {
         self.snapshot.fight = Value::Null;
         self.snapshot.pets = Value::Null;
         self.snapshot.characters = Value::Null;
-        self.snapshot.kina = Kina::default();
+        self.snapshot.abyss = Abyss::default();
         self.snapshot.replay = replay.as_ref().is_some_and(|p| !p.is_empty());
         self.snapshot.replay_complete = false;
         let mut backend = Backend::start(
@@ -311,8 +311,8 @@ impl Actor {
             }
             Action::Reset {} => {
                 self.send(json!({"cmd":"reset"}))?;
-                // Kina/s starts over with the next kina, as on Linux.
-                self.snapshot.kina.reset();
+                // The abyss points rate starts over with the next points, as on Linux.
+                self.snapshot.abyss.reset();
             }
             Action::Target { mode } => {
                 if !TARGET_MODES.contains(&mode.as_str()) {
@@ -379,9 +379,10 @@ impl Actor {
             Some("pets") => self.snapshot.pets = value,
             Some("characters") => self.snapshot.characters = value,
             Some("pvp") => self.snapshot.pvp = value["enemies"].clone(),
-            Some("kina") => self.snapshot.kina.update(
+            Some("abyss") => self.snapshot.abyss.update(
                 value["balance"].as_i64().unwrap_or(-1),
-                value["daily"].as_i64().unwrap_or(-1),
+                value["progress"].as_i64().unwrap_or(-1),
+                value["limit"].as_i64().unwrap_or(-1),
                 now_ms(),
             ),
             Some("history") => {
@@ -519,13 +520,13 @@ mod tests {
         let mut a = actor();
         a.message(json!({"type":"characters","playing":"Naicha","list":[{"name":"Naicha"}]}));
         a.message(json!({"type":"pvp","enemies":[{"id":5,"name":"Foe"}]}));
-        a.message(json!({"type":"kina","balance":1000,"daily":20}));
-        a.message(json!({"type":"kina","balance":1500,"daily":520}));
+        a.message(json!({"type":"abyss","balance":1000,"progress":20,"limit":4_500_000}));
+        a.message(json!({"type":"abyss","balance":1500,"progress":520,"limit":4_500_000}));
         a.message(json!({"type":"pets","ready":false,"farming":[{"pet":1002}]}));
         a.message(json!({"type":"cubeSpots","spots":{"110":[[1,2,3]]}}));
         assert_eq!(a.snapshot.characters["playing"], "Naicha");
         assert_eq!(a.snapshot.pvp[0]["name"], "Foe");
-        assert_eq!((a.snapshot.kina.gained, a.snapshot.kina.daily), (500, 520));
+        assert_eq!((a.snapshot.abyss.gained, a.snapshot.abyss.progress), (500, 520));
         // Kept as sent, ready or not: the souls widget reads what's being farmed.
         assert_eq!(a.snapshot.pets["farming"][0]["pet"], 1002);
         assert_eq!(a.snapshot.cube_spots["110"][0][2], 3);

@@ -2,9 +2,13 @@
 
 ## Unreleased
 
+- Abyss points replace kina/s: a widget with abyss points an hour while you
+  earn them, the session's gain, your total, and your progress toward the
+  game's abyss points limit (4,500,000) with the time to reach it. The kina
+  widget and the daemon's `kina` message are gone; the daemon sends `abyss`.
 - Windows: Daevalog runs on Windows 10/11 x64, looking and working as on Linux:
   the widgets over the game (meter, skills, boss HP, ping, history, pet souls,
-  kina/s, PvP, hidden cube alerts, event reminders), Customize (Ctrl+`) with the
+  abyss points, PvP, hidden cube alerts, event reminders), Customize (Ctrl+`) with the
   grid, guides, layouts and settings, hide/show (Alt+`), the tray, and the app
   window's Characters, Pets, Map, Analytics and Notifications. Widget settings are
   the same overlay.json. A Capture page picks the Npcap adapter and replays a pcap.
@@ -14,7 +18,7 @@
   installed it offers to download the official Npcap installer from npcap.com
   (pinned SHA-256) and run it, or opens the download page if that fails
 - Portable Windows ZIPs and installers with checksums in CI and tagged releases
-- Characters, PvP and kina from the daemon now build against the pinned A2Tools
+- Characters and PvP from the daemon now build against the pinned A2Tools
   parser (your home server is read from your own self record)
 
 ## 0.1.1

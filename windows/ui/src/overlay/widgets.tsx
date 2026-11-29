@@ -1,5 +1,5 @@
 // The widgets over the game, as the Linux overlay draws them: DpsMeter,
-// SkillBreakdown, BossBar, StatusPill, PetFarm, KinaRate and PvpPanel.
+// SkillBreakdown, BossBar, StatusPill, PetFarm, AbyssRate and PvpPanel.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useState, type ReactNode } from 'react';
 import { send } from '../bridge';
@@ -271,25 +271,26 @@ export function StatusPill() {
   </Widget>;
 }
 
-/** Kina a second while you farm (KinaRate.qml); the session is counted in Rust. */
-export function KinaRate() {
+/** Abyss points an hour while you fight (AbyssRate.qml); the session is counted in Rust. */
+export function AbyssRate() {
   const { screen, now, s } = useOverlay();
-  const k = s.kina;
-  const recent = k.lastMs > 0 && now - k.lastMs < 5 * 60 * 1000;
-  const ms = Math.max(now, k.lastMs) - k.startMs;
+  const a = s.abyss;
+  const recent = a.lastMs > 0 && now - a.lastMs < 5 * 60 * 1000;
+  const ms = Math.max(now, a.lastMs) - a.startMs;
   // From the second gain on; the first opens the session, so it isn't timed.
-  const perSecond = ms > 0 ? (k.gained - k.first) / (ms / 1000) : 0;
-  const left = Math.max(0, 1000000 - k.daily);
-  return <Widget id="kina" title="Kina/s" wanted={recent} defaultPos={() => ({ x: 24, y: Math.round(screen.h * 0.52) })}>
+  const perHour = ms > 0 ? (a.gained - a.first) / (ms / 3600000) : 0;
+  const hasLimit = a.limit > 0 && a.progress >= 0;
+  const left = Math.max(0, a.limit - a.progress);
+  return <Widget id="abyss" title="Abyss points" wanted={recent} defaultPos={() => ({ x: 24, y: Math.round(screen.h * 0.52) })}>
     <Panel>
       <T size={recent ? Theme.fontLarge : Theme.fontSmall} bold={recent} color={recent ? Theme.text : Theme.dim} style={num}>
-        {recent ? (perSecond < 10 ? perSecond.toFixed(1) : compact(perSecond)) + ' kina/s' : 'Kina/s: shows while you farm'}
+        {recent ? compact(perHour) + ' AP/hour' : 'Abyss points: shows while you earn them'}
       </T>
       {recent && <T size={Theme.fontSmall} color={Theme.dim} style={{ ...num, whiteSpace: 'pre' }}>
-        {'Counting ' + duration(ms) + '  ·  +' + compact(k.gained) + '  ·  ' + compact(perSecond * 3600) + '/hour'}
+        {'Counting ' + duration(ms) + '  ·  +' + compact(a.gained) + '  ·  ' + compact(a.balance) + ' total'}
       </T>}
-      {recent && k.daily >= 0 && <T size={Theme.fontSmall} color={left <= 0 ? Theme.good : Theme.dim} style={{ ...num, whiteSpace: 'pre' }}>
-        {'Daily ' + compact(k.daily) + ' / 1M  ·  ' + (left <= 0 ? 'capped' : 'cap in ' + (perSecond > 0 ? '~' + duration(left / perSecond * 1000) : '–'))}
+      {recent && hasLimit && <T size={Theme.fontSmall} color={left <= 0 ? Theme.good : Theme.dim} style={{ ...num, whiteSpace: 'pre' }}>
+        {'Limit ' + compact(a.progress) + ' / ' + compact(a.limit) + '  ·  ' + (left <= 0 ? 'reached' : 'in ' + (perHour > 0 ? '~' + duration(left / perHour * 3600000) : '–'))}
       </T>}
     </Panel>
   </Widget>;

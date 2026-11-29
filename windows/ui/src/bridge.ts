@@ -16,7 +16,7 @@ export interface Snapshot {
   pets: any;
   characters: { playing: string | null; list: any[] } | null;
   pvp: any[];
-  kina: { balance: number; daily: number; gained: number; first: number; startMs: number; lastMs: number };
+  abyss: { balance: number; progress: number; limit: number; gained: number; first: number; startMs: number; lastMs: number };
   /** Filled in from `history` apart from the snapshot: every saved fight is too big to copy with each meter update. */
   history: any[];
   historyRevision: number;
@@ -38,7 +38,7 @@ export interface Snapshot {
 
 export const emptySnapshot: Snapshot = {
   revision: -1, running: false, replay: false, replayComplete: false, state: null, pets: null, characters: null,
-  pvp: [], kina: { balance: -1, daily: -1, gained: 0, first: 0, startMs: 0, lastMs: 0 }, history: [], historyRevision: -1, fight: null,
+  pvp: [], abyss: { balance: -1, progress: -1, limit: -1, gained: 0, first: 0, startMs: 0, lastMs: 0 }, history: [], historyRevision: -1, fight: null,
   cubeSpots: {}, cubeEvents: [], adapters: [], preferences: { iface: '', autoStart: true }, settings: {},
   editMode: false, historyOpen: false, historyRequest: null, gameFocused: false, nav: null, testNotification: null,
   error: null, dataDir: '',

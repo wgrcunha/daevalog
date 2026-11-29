@@ -17,7 +17,7 @@ mod ipc;
 #[cfg(windows)]
 #[path = "windows/ipc.rs"]
 mod ipc;
-mod kina;
+mod abyss;
 mod meter;
 mod own_cp;
 mod pets;
@@ -259,7 +259,7 @@ fn main() -> Result<()> {
             pets.lock().frame(packet, now);
             cubes.lock().frame(packet, now);
             own_cp::frame(packet);
-            kina::frame(packet);
+            abyss::frame(packet);
             characters::frame(packet);
             pvp::frame(packet);
         })));
@@ -403,7 +403,7 @@ fn main() -> Result<()> {
 
     // ── meter: state to the overlay, fights to disk ────────────────────────
     let mut last_sent: Option<meter::OverlayState> = None;
-    let mut last_kina = (-1, -1);
+    let mut last_abyss = (-1, (-1, -1));
     let mut last_save = Instant::now();
     #[cfg(windows)]
     let mut replay_finished = false;
@@ -443,13 +443,20 @@ fn main() -> Result<()> {
             }
             clients.broadcast(&serde_json::to_string(&pvp.message())?);
         }
-        let kina = (kina::get(), kina::daily());
-        if kina.0 >= 0 && (forced || kina != last_kina) {
-            last_kina = kina;
-            clients.broadcast(
-                &serde_json::json!({ "type": "kina", "balance": kina.0, "daily": kina.1 })
-                    .to_string(),
-            );
+        let abyss = (abyss::get(), abyss::progress());
+        if abyss.0 >= 0 && (forced || abyss != last_abyss) {
+            last_abyss = abyss;
+            let line = serde_json::json!({
+                "type": "abyss",
+                "balance": abyss.0,
+                "progress": abyss.1 .0,
+                "limit": abyss.1 .1,
+            })
+            .to_string();
+            if args.print {
+                println!("{line}");
+            }
+            clients.broadcast(&line);
         }
         if forced || characters.changed {
             characters.changed = false;

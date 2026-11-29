@@ -148,8 +148,8 @@ export function EditorPanel() {
   }, [recording, confirming]);
 
   // The widgets that can be placed, in the order the Linux editor lists them.
-  const order = ['meter', 'skills', 'boss', 'status', 'petFarm', 'kina', 'pvp', 'cubeAlert', 'eventAlert'];
-  const titles: Record<string, string> = { meter: 'DPS meter', skills: 'Skills', boss: 'Boss HP', status: 'Ping', petFarm: 'Pet souls', kina: 'Kina/s', pvp: 'PvP', cubeAlert: 'Hidden cube alerts', eventAlert: 'Event reminders' };
+  const order = ['meter', 'skills', 'boss', 'status', 'petFarm', 'abyss', 'pvp', 'cubeAlert', 'eventAlert'];
+  const titles: Record<string, string> = { meter: 'DPS meter', skills: 'Skills', boss: 'Boss HP', status: 'Ping', petFarm: 'Pet souls', abyss: 'Abyss points', pvp: 'PvP', cubeAlert: 'Hidden cube alerts', eventAlert: 'Event reminders' };
   void placed;
 
   const keyField = (name: 'edit' | 'hide', combo: string) => {
@@ -242,7 +242,7 @@ export function EditorPanel() {
       <div onClick={e => e.stopPropagation()} style={{ zoom: settings.scale, padding: Theme.pad * 2, borderRadius: Theme.radius * 1.5, background: 'rgba(15, 18, 26, 0.97)', border: '1px solid ' + Theme.panelEdge,
         display: 'flex', flexDirection: 'column', gap: Theme.pad, fontFamily: Theme.fontFamily, color: Theme.text }}>
         <span style={{ fontSize: Theme.fontLarge, fontWeight: 700 }}>Reset the meter?</span>
-        <span style={{ ...small, color: Theme.dim }}>Boss fights on it are saved to history first. Other damage is lost, and kina/s starts over with the next kina.</span>
+        <span style={{ ...small, color: Theme.dim }}>Boss fights on it are saved to history first. Other damage is lost, and the abyss points rate starts over with the next points earned.</span>
         <span style={{ display: 'flex', justifyContent: 'flex-end', gap: Theme.pad / 2 }}>
           <Button label="Cancel" onClick={() => setConfirming(false)} />
           <Button label="Reset" primary onClick={() => { send({ action: 'reset' }); setConfirming(false); }} />

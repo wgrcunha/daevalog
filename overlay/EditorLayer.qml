@@ -665,7 +665,8 @@ PanelWindow {
                         { value: "damage", label: "Damage" },
                         { value: "dps", label: "DPS" },
                         { value: "both", label: "Both" },
-                        { value: "hps", label: "HPS" }
+                        { value: "hps", label: "HPS" },
+                        { value: "dpsHps", label: "DPS + HPS" }
                     ]
                     value: editor.settings.meterMetric
                     onPicked: v => editor.settings.setMeterMetric(v)

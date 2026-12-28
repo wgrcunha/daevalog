@@ -14,6 +14,8 @@ Item {
         Repeater {
             model: header.metric === "hps"
                 ? [["CP", Theme.colCp], ["Healing", Theme.colDamage], ["HPS", Theme.colDps], ["%", Theme.colShare]]
+                : header.metric === "dpsHps"
+                ? [["CP", Theme.colCp], ["DPS", Theme.colDamage], ["HPS", Theme.colDps], ["DPS %", Theme.colShare], ["Crit", Theme.colCrit]]
                 : [["CP", Theme.colCp], ["Damage", Theme.colDamage], ["DPS", Theme.colDps], ["%", Theme.colShare], ["Crit", Theme.colCrit]]
                 .filter(c => !(header.metric === "dps" && c[0] === "Damage") && !(header.metric === "damage" && c[0] === "DPS"))
             Text {

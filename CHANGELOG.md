@@ -4,7 +4,8 @@
 
 - Live meter: an HPS choice under Numbers in Customize (Linux) ranks the party by
   healing, with each player's healing, HPS and share. It's raw healing, overheal
-  included, from the fight's first hit to its last
+  included, from the fight's first hit to its last. DPS + HPS shows both rates side
+  by side, ranked by damage
 - Healers who dealt no damage now show in the live meter, the history and Analytics
 - Windows: Daevalog runs on Windows 10/11 x64, looking and working as on Linux:
   the widgets over the game (meter, skills, boss HP, ping, history, pet souls,

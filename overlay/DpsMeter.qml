@@ -1,6 +1,6 @@
 import QtQuick
 
-// Ranked players on the current target: DPS, damage, share and crit rate, or their healing.
+// Ranked players on the current target: DPS, damage, share and crit rate, their healing, or both.
 OverlayWidget {
     id: meter
 
@@ -11,6 +11,7 @@ OverlayWidget {
 
     readonly property int width_: Math.round(390 * Theme.scale)
     readonly property string metric: settings.meterMetric
+    readonly property bool twoRates: metric === "dpsHps"
     readonly property var ranked: rankBy(client.players, metric)
     readonly property var rows: ranked.slice(0, settings.maxRows)
     readonly property real topAmount: rows.length ? Math.max(1, amount(rows[0], metric)) : 1
@@ -89,10 +90,30 @@ OverlayWidget {
                 anchors.left: partyDps.right
                 anchors.leftMargin: Theme.pad
                 anchors.baseline: partyDps.baseline
-                text: "party " + ({ damage: "damage", hps: "HPS" }[meter.metric] || "DPS")
+                id: partyLabel
+                text: meter.twoRates ? "DPS" : "party " + ({ damage: "damage", hps: "HPS" }[meter.metric] || "DPS")
                 color: Theme.faint
                 font.pixelSize: Theme.fontSmall
                 font.family: Theme.fontFamily
+            }
+            Text {
+                id: partyHps
+                visible: meter.twoRates
+                anchors.left: partyLabel.right
+                anchors.leftMargin: Theme.pad * 2
+                anchors.baseline: partyDps.baseline
+                text: Theme.compact(meter.client.totalHps) + "/s"
+                color: Theme.text
+                font: partyDps.font
+            }
+            Text {
+                visible: meter.twoRates
+                anchors.left: partyHps.right
+                anchors.leftMargin: Theme.pad
+                anchors.baseline: partyDps.baseline
+                text: "HPS"
+                color: Theme.faint
+                font: partyLabel.font
             }
             Text {
                 anchors.right: parent.right
@@ -100,7 +121,7 @@ OverlayWidget {
                 text: {
                     const n = meter.client.totalDeaths;
                     const deaths = n + (n === 1 ? " death" : " deaths");
-                    return meter.metric === "damage" ? deaths
+                    return meter.metric === "damage" || meter.twoRates ? deaths
                          : meter.metric === "hps" ? deaths + "   " + Theme.compact(meter.client.totalHeal) + " healed"
                          : deaths + "   " + Theme.compact(meter.client.totalDamage) + " total";
                 }

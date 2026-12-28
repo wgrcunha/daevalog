@@ -1,6 +1,6 @@
 import QtQuick
 
-// One meter row: a class-coloured bar behind rank, name, DPS, share, crit (or healing, HPS, share).
+// One meter row: a class-coloured bar behind rank, name, DPS, share, crit (or healing, HPS, share; or DPS, HPS, share, crit).
 Item {
     id: row
 
@@ -8,9 +8,10 @@ Item {
     property int rank: 0
     property real fraction: 0
     property bool focused: false
-    // "both", "damage", "dps" or "hps"
+    // "both", "damage", "dps", "hps" or "dpsHps"
     property string metric: "both"
     readonly property bool healing: metric === "hps"
+    readonly property bool twoRates: metric === "dpsHps"
 
     readonly property color jobColor: player ? Theme.jobColor(player.jobKey) : Theme.faint
 
@@ -94,7 +95,7 @@ Item {
         }
         Text {
             visible: row.metric !== "dps"
-            text: row.player ? Theme.compact(row.healing ? row.player.heal : row.player.damage) : ""
+            text: row.player ? Theme.compact(row.healing ? row.player.heal : row.twoRates ? row.player.dps : row.player.damage) : ""
             color: Theme.text
             font.pixelSize: Theme.fontNormal
             font.family: Theme.fontFamily
@@ -104,7 +105,9 @@ Item {
         }
         Text {
             visible: row.metric !== "damage"
-            text: row.player ? Theme.compact(row.healing ? row.player.hps : row.player.dps) : ""
+            text: !row.player ? ""
+                : row.twoRates && !row.player.hps ? "–"
+                : Theme.compact(row.healing || row.twoRates ? row.player.hps : row.player.dps)
             color: Theme.text
             font.pixelSize: row.metric === "dps" ? Theme.fontNormal : Theme.fontSmall
             font.family: Theme.fontFamily

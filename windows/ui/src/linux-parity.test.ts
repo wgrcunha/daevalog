@@ -202,6 +202,13 @@ describe('AnalyticsPage.qml', () => {
     expect(boss).toMatchObject({ label: 'Vakron', count: 3, killRate: 2 / 3 });
     expect(rowsOf(runs, 'run', 'start', false)[0]).toMatchObject({ key: 'a', avgDps: 400, count: 2 });
   });
+  it('keeps a healer who dealt no damage out of the DPS and hit rates', () => {
+    const run = { fightId: 'a', boss: 'Vakron', start: 1, durationMs: 60000, killed: true, isMe: false, backRate: 0, active: 0, takenPs: 0, deaths: 0 };
+    const both = [{ ...run, player: 'Me', dps: 200, damage: 1200, share: 1, critRate: 0.4, healPs: 0 },
+      { ...run, player: 'Healer', dps: 0, damage: 0, share: 0, critRate: 0, healPs: 50 }];
+    expect(rowsOf(both, 'boss', 'start', true)[0]).toMatchObject({ count: 2, avgDps: 200, share: 1, critRate: 0.4, healPs: 25 });
+    expect(rowsOf(both, 'player', 'avgDps', true)[1]).toMatchObject({ label: 'Healer', avgDps: 0, critRate: 0, healPs: 50 });
+  });
   it('charts DPS over the fight and when deaths happen', () => {
     const me = rowsOf(runs.filter(r => r.isMe), 'boss', 'start', true)[0];
     expect(dpsView(me, 'boss', true)).toMatchObject({ bins: [15, 15], runs: 2, title: 'Your DPS over the fight  ·  average of 2 runs' });

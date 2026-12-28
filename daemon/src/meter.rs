@@ -146,8 +146,7 @@ impl Meter {
         let seconds = (dps.battle_time as f64 / 1000.0).max(1.0);
 
         // Per-skill details are heavier than the totals: redone only when
-        // there was new damage, or the focus or targets changed. A heal after the
-        // last hit is outside the fight, so heals alone never call for it.
+        // there was new damage, or the focus or targets changed.
         let generation = self.storage.damage_generation();
         if generation != self.details_gen
             || skills_of != self.details_focus
@@ -197,7 +196,8 @@ impl Meter {
                 deaths: 0,
             })
             .collect();
-        self.add_healing(&mut players, local, seconds, combat_power);
+        let group_fight = dps.target_is_boss || self.storage.current_dungeon_id() > 0;
+        self.add_healing(&mut players, local, seconds, group_fight, combat_power);
         players.retain(|p| p.damage > 0.0 || p.heal > 0);
         for p in &mut players {
             p.deaths = deaths.iter().filter(|d| d.0 == p.id).count();
@@ -235,6 +235,7 @@ impl Meter {
         players: &mut Vec<PlayerRow>,
         local: Option<i32>,
         seconds: f64,
+        group_fight: bool,
         combat_power: impl Fn(i32, i64) -> i64,
     ) {
         let party = self.storage.get_party_members();
@@ -254,7 +255,7 @@ impl Meter {
                     || (!name.is_empty() && self.storage.get_nickname(me).as_ref() == Some(&name))
             });
             let member = party.get(&name);
-            if mine.is_none() && is_bystander(&name, healing.job, &party) {
+            if mine.is_none() && is_bystander(&name, healing.job, &party, group_fight) {
                 continue;
             }
             let id = mine.unwrap_or(healer);
@@ -428,17 +429,19 @@ impl Meter {
     }
 }
 
-/// Whether a healer who dealt no damage is a passer-by, not someone in the fight.
+/// Whether a healer who dealt no damage is a passer-by; `group_fight`: a boss or an instance.
 pub fn is_bystander(
     name: &str,
     job: Option<JobClass>,
     party: &HashMap<String, PartyMember>,
+    group_fight: bool,
 ) -> bool {
     if party.contains_key(name) {
         return false;
     }
-    // Without a class it was a potion; with a roster, a name that isn't on it is a stranger's.
-    job.is_none() || (!party.is_empty() && !name.is_empty())
+    // Open-world parties send no roster, and a member's name can be missing.
+    let could_be_yours = party.is_empty() || name.is_empty();
+    job.is_none() || !group_fight || !could_be_yours
 }
 
 /// A2Tools names classes in Korean; the overlay wants a key and English.
@@ -505,6 +508,7 @@ mod tests {
         storage.append_nickname_authoritative(GLADIATOR, "Naicha");
         storage.append_nickname_authoritative(CLERIC, "Faffy");
         storage.set_local_player_id(Some(GLADIATOR.into()));
+        storage.set_current_dungeon(600_011);
         hit(&storage, GLADIATOR, BOSS, GLADIATOR_HIT, 1_000);
         hit(&storage, GLADIATOR, BOSS, GLADIATOR_HIT, 11_000);
         storage
@@ -652,6 +656,18 @@ mod tests {
         let ids: Vec<_> = state.players.iter().map(|p| p.id).collect();
         assert_eq!(ids, vec![GLADIATOR, CLERIC, unnamed]);
         assert_eq!(row(&state, CLERIC).combat_power, 80_000);
+    }
+
+    #[test]
+    fn a_healer_near_your_open_world_mob_gets_no_row() {
+        const OPEN_WORLD_MAP: i32 = 1;
+        let storage = fight();
+        storage.note_map_load(OPEN_WORLD_MAP);
+        assert_eq!(storage.current_dungeon_id(), 0);
+        storage.append_heal(CLERIC, CLERIC_HEAL, 10, false, 2_000);
+        assert_eq!(heals(&state(&storage, "lastHitByMe")), vec![(GLADIATOR, 0)]);
+        hit(&storage, CLERIC, BOSS, CLERIC_HIT, 3_000);
+        assert_eq!(heals(&state(&storage, "lastHitByMe"))[1], (CLERIC, 10));
     }
 
     #[test]

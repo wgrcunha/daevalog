@@ -40,10 +40,12 @@ export function rowsOf(filtered: any[], g: Group, sortKey: string, sortDesc: boo
   const byKey: Record<string, any[]> = {};
   for (const r of filtered) (byKey[keyOf(r, g)] ??= []).push(r);
   const sum = (rs: any[], f: (r: any) => number) => rs.reduce((t, r) => t + f(r), 0);
-  const avg = (rs: any[], f: (r: any) => number) => sum(rs, f) / rs.length;
+  const avg = (rs: any[], f: (r: any) => number) => (rs.length ? sum(rs, f) / rs.length : 0);
   const add = g === 'run' ? sum : avg;
   const out = Object.keys(byKey).map(key => {
-    const rs = byKey[key], last = rs[rs.length - 1], avgDps = add(rs, r => r.dps);
+    const rs = byKey[key], last = rs[rs.length - 1];
+    // A healer who dealt no damage says nothing about the DPS or hit rates.
+    const hitters = rs.filter(r => r.damage > 0), avgDps = add(hitters, r => r.dps);
     return {
       key, runs: rs, count: rs.length,
       label: g === 'player' ? last.player : g === 'job' ? last.job : last.boss,
@@ -51,11 +53,11 @@ export function rowsOf(filtered: any[], g: Group, sortKey: string, sortDesc: boo
       isMe: g === 'player' ? last.isMe : g === 'run' && rs.some(r => r.isMe),
       start: last.start, durationMs: last.durationMs, killed: last.killed,
       avgDps, bestDps: Math.max(...rs.map(r => r.dps)),
-      share: add(rs, r => r.share), critRate: avg(rs, r => r.critRate), backRate: avg(rs, r => r.backRate), active: avg(rs, r => r.active),
+      share: add(hitters, r => r.share), critRate: avg(hitters, r => r.critRate), backRate: avg(hitters, r => r.backRate), active: avg(hitters, r => r.active),
       healPs: add(rs, r => r.healPs), takenPs: add(rs, r => r.takenPs), deaths: add(rs, r => r.deaths),
       killRate: avg(rs, r => (r.killed ? 1 : 0)),
       // The last 5 runs against all of them.
-      trend: rs.length >= 6 ? avg(rs.slice(-5), r => r.dps) / Math.max(1, avgDps) - 1 : NaN,
+      trend: hitters.length >= 6 ? avg(hitters.slice(-5), r => r.dps) / Math.max(1, avgDps) - 1 : NaN,
     } as Record<string, any>;
   });
   const dir = sortDesc ? -1 : 1, num = (v: any) => (Number.isNaN(Number(v)) ? -Infinity : Number(v));

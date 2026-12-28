@@ -154,7 +154,8 @@ pub fn add_healers(record: &mut FightRecord, storage: &DataStorage) {
     let combat = storage.get_combat_snapshot_light();
     for (id, job) in healers {
         let nickname = storage.get_nickname(id).unwrap_or_default();
-        if Some(i64::from(id)) != me && crate::meter::is_bystander(&nickname, job, &party) {
+        let bystander = crate::meter::is_bystander(&nickname, job, &party, !record.is_train);
+        if Some(i64::from(id)) != me && bystander {
             continue;
         }
         let member = party.get(&nickname);

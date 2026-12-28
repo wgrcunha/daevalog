@@ -1,5 +1,4 @@
-// Checks how the meter ranks players per metric (overlay/DpsMeter.qml) by
-// running its functions: node scripts/test-meter-ranking.js
+// Checks how the meter ranks players per metric (overlay/DpsMeter.qml).
 const src = require("fs").readFileSync(__dirname + "/../overlay/DpsMeter.qml", "utf8");
 const fn = (name) => src.match(new RegExp(`    function ${name}\\([^]*?\\}\\n(?=\\n|    [a-z/])`))[0];
 const { amount, rankBy } = new Function(`${["amount", "rankBy"].map(fn).join("\n")}

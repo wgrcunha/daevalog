@@ -1,12 +1,15 @@
 //! Saved boss fights, one JSON file per fight (A2Tools' `FightRecord`, so
 //! nothing is lost), under $XDG_DATA_HOME/aion2-meter/fights.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
+use a2tools::combat::data_storage::DataStorage;
+use a2tools::entity::details_context::DetailsActorSummary;
 use a2tools::entity::fight_record::FightRecord;
+use a2tools::entity::job_class::JobClass;
 use anyhow::Result;
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -134,6 +137,48 @@ fn active_ms(mut hits: Vec<i64>) -> i64 {
         .sum()
 }
 
+/// A2Tools records only who dealt damage: adds the healers who dealt none.
+pub fn add_healers(record: &mut FightRecord, storage: &DataStorage) {
+    let mut healers: BTreeMap<i32, Option<JobClass>> = BTreeMap::new();
+    for s in record.details.heal_skills.iter().filter(|s| s.dmg > 0) {
+        if record.actors.iter().all(|a| a.actor_id != s.actor_id) {
+            let job = healers.entry(s.actor_id).or_default();
+            *job = job.or(JobClass::convert_from_skill(s.code));
+        }
+    }
+    if healers.is_empty() {
+        return;
+    }
+    let me = storage.local_player_id();
+    let party = storage.get_party_members();
+    let combat = storage.get_combat_snapshot_light();
+    for (id, job) in healers {
+        let nickname = storage.get_nickname(id).unwrap_or_default();
+        if Some(i64::from(id)) != me && crate::meter::is_bystander(&nickname, job, &party) {
+            continue;
+        }
+        let member = party.get(&nickname);
+        let job = job.or(member.and_then(|m| m.job));
+        let taken = || combat.values().filter_map(|t| t.actors.get(&id));
+        record.actors.push(DetailsActorSummary {
+            actor_id: id,
+            nickname,
+            job: job.map_or(String::new(), |j| j.class_name().to_string()),
+            job_id: job.map_or(0, |j| j.class_prefix()),
+            party_heal: taken().map(|a| a.party_heal).sum(),
+            regen: taken().map(|a| a.regen).sum(),
+            damage_received: taken().map(|a| a.damage_received).sum(),
+            hits_received: taken().map(|a| a.hits_received).sum(),
+            dbid: member.map_or(0, |m| m.dbid),
+            server_id: member.map_or(0, |m| m.server_id),
+            is_supporter: false,
+            level: member.map_or(0, |m| m.level),
+            gear_score: member.map_or(0, |m| m.gear_score),
+            combat_power: member.map_or(0, |m| m.combat_power),
+        });
+    }
+}
+
 pub fn summarize(r: &FightRecord) -> FightSummary {
     let bin_count = ((r.duration_ms.max(1) + DAMAGE_BIN_MS - 1) / DAMAGE_BIN_MS) as usize;
     let seconds = (r.duration_ms as f64 / 1000.0).max(1.0);
@@ -207,7 +252,7 @@ pub fn summarize(r: &FightRecord) -> FightSummary {
                 combat_power: a.combat_power,
             }
         })
-        .filter(|p| p.damage > 0)
+        .filter(|p| p.damage > 0 || p.heal > 0)
         .collect();
     players.sort_by_key(|p| std::cmp::Reverse(p.damage));
     FightSummary {
@@ -292,5 +337,33 @@ mod tests {
         assert_eq!((a.gear_score, a.combat_power), (1700, 80000));
         let b = &s.players[1];
         assert_eq!((b.heal, b.deaths, b.back_rate), (350, 0, 1.0));
+    }
+
+    #[test]
+    fn healers_without_damage_are_kept_below_the_damage() {
+        let (cleric, stranger) = (8, 9);
+        let mut heal = skill(cleric, 300, 3, 0, 0, false);
+        heal["code"] = serde_json::json!(17_120_000);
+        let potion = skill(stranger, 50, 1, 0, 0, false);
+        let mut record: FightRecord = serde_json::from_value(serde_json::json!({
+            "id": "auto_1_2", "bossName": "Boss", "targetId": 1, "startTimeMs": 0,
+            "durationMs": 10_000, "totalDamage": 1000, "jobs": [],
+            "details": {"targetId": 1, "maxHp": 1000, "totalTargetDamage": 1000, "battleTime": 10_000,
+                "skills": [skill(7, 1000, 10, 4, 2, false)], "healSkills": [heal, potion]},
+            "actors": [{"actorId": 7, "nickname": "A"}, {"actorId": 6, "nickname": "Idle"}]
+        }))
+        .unwrap();
+        let storage = DataStorage::new();
+        storage.append_nickname_authoritative(cleric, "Faffy");
+        add_healers(&mut record, &storage);
+        add_healers(&mut record, &storage);
+        let s = summarize(&record);
+        let rows: Vec<_> = s
+            .players
+            .iter()
+            .map(|p| (p.name.as_str(), p.job_key.as_str(), p.damage, p.heal))
+            .collect();
+        assert_eq!(rows, vec![("A", "", 1000, 0), ("Faffy", "CLERIC", 0, 300)]);
+        assert_eq!((s.total_damage, s.players[1].dps), (1000, 0.0));
     }
 }

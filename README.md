@@ -14,7 +14,7 @@ Npcap for you, or install Npcap yourself and extract the portable ZIP. See the
 
 **Widgets**
 
-- **DPS meter:** your party ranked by damage, with DPS, share and crit rate.
+- **DPS meter:** your party ranked by damage, with DPS, share and crit rate, or by healing, with HPS and share.
 - **Skills:** damage, DPS, hits, crit and back-attack rate per skill, for you or any player.
 - **Boss HP:** HP bar, damage dealt, fight timer and estimated time to kill.
 - **Ping:** latency to the game server.
@@ -87,7 +87,8 @@ Start the game. The widgets appear while the game window is focused.
   Left click shows or hides the widgets. Right click has Customize, history, Open app, reset and more.
   The icon follows your character's faction (Elyos or Asmodian), from the last character you logged in with.
 - **Customize** (tray menu or Ctrl+`): drag widgets to move them. They snap to a grid, and pink guides show when a widget lines up with the screen centre or another widget. Hold Shift to place freely. Esc or Done to finish.
-  It also has settings: which widgets to show, which monitor, which target to track, damage or DPS columns, shortcuts, size and opacity.
+  It also has settings: which widgets to show, which monitor, which target to track, damage, DPS or HPS in the meter, shortcuts, size and opacity.
+  HPS is raw healing (overheal counts) between the fight's first and last hit, over the same time as DPS.
   Click a player in the meter to see their skills.
 - **Layouts:** three slots in Customize. Save stores where the widgets are and which are shown; Layout 1–3 puts them back, and the one on screen is highlighted. Reset layout goes back to the default, which fits any 16:9 or 21:9 screen.
 - **Drag widgets in game:** an option in Customize, off by default. With it on, hold Alt (the game's free cursor) and drag a widget to move it, or click a player in the meter for their skills. It's off by default because the widgets then take clicks meant for the game under them, which gets in the way if you play with a free mouse.

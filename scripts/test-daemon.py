@@ -33,6 +33,10 @@ def write_capture(path):
             record = bytes.fromhex("b1ea013600f30a40c0f4007a038000010b199b5f01000000ac52a40d021818")
             data = game_frame((0x04, 0x38), record)
             data += game_frame((0x00, 0x36), bytes(8))
+            if i == 8:
+                # 1396, who never attacks, heals 1395 for 1000 with a Cleric skill.
+                heal = bytes.fromhex("f30a01f40a00") + struct.pack("<I", 17_120_000 * 100) + bytes.fromhex("e807")
+                data += game_frame((0x05, 0x38), heal)
             if i == 13:
                 # A complete collection, before the subsequent soul pickup.
                 pets = bytes(4) + bytes([1]) + struct.pack("<III", 1002, 0, 0)
@@ -157,9 +161,11 @@ def main():
             final = [e for e in daemon.events if e.get("type") == "state"][-1]
             assert sum(p["damage"] for p in final["players"]) == 27200, final
             assert sum(s["damage"] for s in final["skills"]) == 27200, final
+            healers = [(p["id"], p["damage"], p["heal"], p["healShare"]) for p in final["players"] if p["heal"]]
+            assert healers == [(1396, 0, 1000, 100)], final
             if options.snapshot:
                 options.snapshot.write_text(json.dumps(final, sort_keys=True, indent=2), encoding="utf-8")
-            print("PASS: real pcap replay, signature lock, exact 27,200 damage, pet frames and clean EOF")
+            print("PASS: real pcap replay, signature lock, exact 27,200 damage, a healer without damage, pet frames and clean EOF")
         finally:
             daemon.close()
 

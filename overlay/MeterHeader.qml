@@ -12,7 +12,9 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         spacing: Theme.colSpacing
         Repeater {
-            model: [["CP", Theme.colCp], ["Damage", Theme.colDamage], ["DPS", Theme.colDps], ["%", Theme.colShare], ["Crit", Theme.colCrit]]
+            model: header.metric === "hps"
+                ? [["CP", Theme.colCp], ["Healing", Theme.colDamage], ["HPS", Theme.colDps], ["%", Theme.colShare]]
+                : [["CP", Theme.colCp], ["Damage", Theme.colDamage], ["DPS", Theme.colDps], ["%", Theme.colShare], ["Crit", Theme.colCrit]]
                 .filter(c => !(header.metric === "dps" && c[0] === "Damage") && !(header.metric === "damage" && c[0] === "DPS"))
             Text {
                 required property var modelData

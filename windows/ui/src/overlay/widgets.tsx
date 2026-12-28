@@ -129,7 +129,7 @@ export function Meter() {
   const pick = edit || settings.moveInGame;
   const metric = settings.meterMetric;
   const rows = c.players.slice(0, settings.maxRows);
-  const top = rows.length ? rows[0].damage : 1;
+  const top = (rows.length && rows[0].damage) || 1;
   const local = c.players.find(p => p.isLocal);
   const focus = (p: any) => send({ action: 'focus', id: p.isLocal ? null : p.id });
   const empty = !c.connected ? (s.error ? 'Capture stopped: ' + s.error : 'Capture stopped — start it in the app')

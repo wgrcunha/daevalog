@@ -21,7 +21,10 @@ PLAYERS = [
     (104, "Lumiel", "RANGER", "Ranger", 0.80),
     (105, "Yustiel", "CHANTER", "Chanter", 0.45),
     (106, "Ariel", "CLERIC", "Cleric", 0.22),
+    (107, "Marchutan", "CLERIC", "Cleric", 0),
 ]
+# Healing per second; Marchutan only heals.
+HPS = {101: 600, 105: 9_000, 106: 21_000, 107: 26_000}
 SKILLS = ["Flame Bolt", "Ice Chain", "Blaze", "Wind Spear", "Inferno", "Frost Nova", "Summon Fire Spirit", "Erosion", "Delayed Blast", "Arcane Thunderbolt"]
 LOCAL = 101
 clients = []
@@ -61,16 +64,21 @@ def farm():
 def state():
     t = time.time() - start
     elapsed_ms = int(t * 1000)
-    players, total = [], 0
+    players, total, total_heal = [], 0, 0
     for pid, name, key, job, mult in PLAYERS:
         dps = 41_000 * mult * (1 + 0.08 * math.sin(t / 3 + pid))
         dmg = dps * max(t, 1)
         total += dmg
+        hps = HPS.get(pid, 0) * (1 + 0.08 * math.sin(t / 2 + pid))
+        heal = int(hps * max(t, 1))
+        total_heal += heal
         players.append({"id": pid, "name": name, "job": job, "jobKey": key, "dps": dps, "damage": dmg,
-                        "share": 0, "critRate": 0.35 + 0.1 * math.sin(pid), "isLocal": pid == LOCAL,
+                        "share": 0, "heal": heal, "hps": hps, "healShare": 0,
+                        "critRate": 0.35 + 0.1 * math.sin(pid) if mult else 0, "isLocal": pid == LOCAL,
                         "combatPower": 78_000 + pid * 10})
     for p in players:
         p["share"] = p["damage"] / total * 100
+        p["healShare"] = p["heal"] / total_heal * 100 if total_heal else 0
     players.sort(key=lambda p: -p["damage"])
     who = focus["id"] or LOCAL
     me = next(p for p in players if p["id"] == who)

@@ -348,6 +348,8 @@ mod tests {
         assert!(recording.wants(&segment(22, 50_001)));
     }
 
+    // The Windows test runner has no Npcap DLL to link this against.
+    #[cfg(unix)]
     #[test]
     fn a_new_connections_first_frames_are_recorded_once_its_port_is_known() {
         let ports = Arc::new(Mutex::new(HashSet::from([50_000])));

@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
-# Records the game's traffic during a fight next to the running meter, which it leaves alone.
-# Usage: scripts/record-fight.sh [output folder]
+# Records the game's traffic next to the running meter: record-fight.sh [output folder]
 set -euo pipefail
 umask 077
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
-daemon=$(realpath "${AION2_METERD:-$repo/target/release/aion2-meterd}")
+daemon=$(realpath -m "${AION2_METERD:-$repo/target/release/aion2-meterd}")
 out=${1:-${XDG_DATA_HOME:-$HOME/.local/share}/aion2-captures}
 limit=${AION2_RECORD_LIMIT:-30m}
 
@@ -19,13 +18,12 @@ if [[ $(PATH=$PATH:/usr/sbin:/sbin getcap "$daemon") != *cap_net_raw* ]]; then
 fi
 
 mkdir -p "$out"
-chmod 700 "$out"
 file=$out/fight-$(date +%Y%m%d-%H%M%S).pcap
 work=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/aion2-record.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap : INT
 
-echo "Recording the game's traffic. Press Ctrl+C when the fight is over (stops by itself after $limit)."
+echo "Wait for \"The game's traffic is being recorded\" before you pull. Press Ctrl+C when the fight is over (stops by itself after $limit)."
 status=0
 XDG_DATA_HOME=$work timeout --foreground "$limit" \
     "$daemon" --record "$file" --socket "$work/meter.sock" || status=$?

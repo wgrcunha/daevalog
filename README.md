@@ -89,7 +89,7 @@ Start the game. The widgets appear while the game window is focused.
 - **Customize** (tray menu or Ctrl+`): drag widgets to move them. They snap to a grid, and pink guides show when a widget lines up with the screen centre or another widget. Hold Shift to place freely. Esc or Done to finish.
   It also has settings: which widgets to show, which monitor, which target to track, damage, DPS, HPS or DPS + HPS in the meter, shortcuts, size and opacity.
   HPS is raw healing (overheal counts) between the fight's first and last hit, over the same time as DPS.
-  Eff. HPS and OH % are estimates, not yet checked against a real fight. The game only sends a heal's raw amount, so the meter follows each player's HP and works out how much of the heal had room.
+  Eff. HPS and OH % are estimates, not yet checked against a real fight. The game only sends a heal's raw amount, so the meter follows each player's HP and works out how much of the heal had room ([how it works](docs/overheal.md)).
   That takes the target's max HP, which the game sends for your party members but not for you, so heals on you aren't in the estimate. The line under the list says how much of the healing it covers, and a dash means none of that player's.
   Someone who heals without dealing damage shows if they're in your party, or if you're in an instance or on a boss.
   Click a player in the meter to see their skills.

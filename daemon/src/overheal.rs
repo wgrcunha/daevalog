@@ -1,17 +1,4 @@
-//! Estimates how much of each heal was overheal. The game sends a heal's raw
-//! amount and never what it restored, so we keep every player's HP between the
-//! game's readings and compare. Layouts, as A2Tools' `stream_processor` reads them:
-//!
-//! ```text
-//! 1b 92  id varint, HP varint, max HP varint                    (your party, not you)
-//! .. 8d  id varint, 02 01 00, HP u32, 00 00 00 00               (anyone in range, no max)
-//! 05 38  target varint, effect u8, actor varint, ? varint, skill * 100 u32, amount varint
-//! 04 38  target varint, switch varint, flag varint, actor varint, skill u32, ..., amount
-//! ```
-//!
-//! Assumed, not yet checked against a capture: a reading sent after a heal
-//! already includes it. Shields, life steal and Regeneration aren't tracked, so
-//! HP is off until the next reading. `RUST_LOG=aion2_meterd::overheal=trace` prints every step.
+//! Estimates each heal's overheal by following players' HP (packets and assumptions: docs/overheal.md).
 
 use std::collections::HashMap;
 
@@ -24,6 +11,8 @@ use tracing::trace;
 const SAME_HEAL_MS: i64 = 250;
 const ENTITY_IDS: std::ops::RangeInclusive<i32> = 100..=9_999_999;
 const MAX_PLAYER_HP: i32 = 50_000_000;
+/// Item ids of theostones, which would read as monster skills.
+const THEOSTONES: std::ops::RangeInclusive<i32> = 3_000_000..=3_099_999;
 const MONSTER_SKILLS: std::ops::RangeInclusive<i32> = 1_000_000..=9_999_999;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -41,6 +30,10 @@ enum Event {
     Damage {
         target: i32,
         amount: i64,
+    },
+    Spawn {
+        id: i32,
+        faction: u8,
     },
     Gone(i32),
 }
@@ -81,6 +74,7 @@ impl Estimate {
 #[derive(Default)]
 pub struct Overheal {
     hp: HashMap<i32, Hp>,
+    factions: HashMap<i32, u8>,
     /// By healer and raw amount, in the order they came.
     heals: HashMap<(i32, i64), Vec<Heal>>,
 }
@@ -99,7 +93,8 @@ impl Overheal {
             Event::Reading { id, hp, max } => {
                 let known = self.fresh(id, zone_reset);
                 trace!("{now} {event:?}, tracked {known:?}");
-                let max = max.or(known.and_then(|k| k.max));
+                // HP above the last known max: it was raised, to what we don't know.
+                let max = max.or(known.and_then(|k| k.max).filter(|&max| max >= hp));
                 self.hp.insert(
                     id,
                     Hp {
@@ -120,6 +115,9 @@ impl Overheal {
                 target,
                 amount,
             } => {
+                if self.are_enemies(healer, target) {
+                    return self.apply(Event::Damage { target, amount }, now, storage);
+                }
                 let known = self.fresh(target, zone_reset);
                 if known.is_none_or(|k| k.max.is_none()) && !storage.is_known_player(target) {
                     // A hit on a monster: only players are healed.
@@ -136,10 +134,20 @@ impl Overheal {
                 let heals = self.heals.entry((healer, amount)).or_default();
                 heals.push(Heal { at: now, overheal });
             }
+            Event::Spawn { id, faction } => {
+                self.factions.insert(id, faction);
+            }
             Event::Gone(id) => {
                 self.hp.remove(&id);
+                self.factions.remove(&id);
             }
         }
+    }
+
+    /// A hit between players of both factions looks like a heal otherwise.
+    fn are_enemies(&self, a: i32, b: i32) -> bool {
+        let faction = |id| self.factions.get(&id);
+        faction(a).zip(faction(b)).is_some_and(|(a, b)| a != b)
     }
 
     /// What we know of `id`, unless it's from before the last zone change.
@@ -250,6 +258,8 @@ fn events(packet: &[u8]) -> Vec<Event> {
         _ => Vec::new(),
     };
     out.extend(hp_records(packet));
+    let spawns = crate::pvp::factions(packet).into_iter();
+    out.extend(spawns.map(|(id, faction)| Event::Spawn { id, faction }));
     out
 }
 
@@ -374,7 +384,7 @@ fn hit(r: &mut Reader) -> Option<Option<Event>> {
         }
     }
     let amount = i64::from(amount);
-    let by_monster = MONSTER_SKILLS.contains(&skill);
+    let by_monster = MONSTER_SKILLS.contains(&skill) && !THEOSTONES.contains(&skill);
     if amount == 0 || restores_resource(skill) || (by_monster && actor == target) {
         return Some(None);
     }
@@ -600,6 +610,39 @@ mod tests {
         g.send(party_hp(MATE, 10_000, 10_000));
         g.send(direct(MATE, HEALER, HEAL, 700));
         assert_eq!(g.healing(HEALER), (2_100, 700, 700));
+    }
+
+    #[test]
+    fn hp_above_the_known_max_makes_the_max_unknown() {
+        let mut g = Game::new();
+        g.send(party_hp(MATE, 9_000, 10_000));
+        g.send(live_hp(MATE, 11_000));
+        g.send(direct(MATE, HEALER, HEAL, 2_000));
+        assert_eq!(g.healing(HEALER), (2_000, 0, 0));
+    }
+
+    #[test]
+    fn an_enemy_players_hit_is_damage() {
+        let mut g = Game::new();
+        let foe = 3_001;
+        g.send(party_hp(MATE, 10_000, 10_000));
+        for (id, faction) in [(MATE, 2), (foe, 1)] {
+            let spawn = Event::Spawn { id, faction };
+            g.tracker.apply(spawn, g.now, &g.storage);
+        }
+        g.send(direct(MATE, foe, 11_010_000, 4_000));
+        g.send(direct(MATE, HEALER, HEAL, 4_500));
+        assert_eq!(g.healing(foe), (4_000, 0, 0));
+        assert_eq!(g.healing(HEALER), (4_500, 4_500, 500));
+    }
+
+    #[test]
+    fn a_theostone_is_not_a_monsters_hit() {
+        let frame = direct(MATE, HEALER, 3_000_017, 800);
+        assert!(matches!(
+            events(&frame)[..],
+            [Event::Heal { amount: 800, .. }]
+        ));
     }
 
     #[test]

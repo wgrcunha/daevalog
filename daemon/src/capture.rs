@@ -3,7 +3,7 @@
 //! Each TCP segment is decoded down to its payload and handed to the
 //! reassembler. Nothing here knows about the game.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -11,7 +11,7 @@ use std::sync::mpsc::SyncSender;
 
 use anyhow::{Context, Result};
 use parking_lot::Mutex;
-use pcap::{Capture, Linktype};
+use pcap::{Capture, Linktype, Packet, PacketHeader, Savefile};
 use tracing::{info, warn};
 
 /// One TCP segment as it came off the wire.
@@ -32,6 +32,10 @@ pub enum Source {
     File { path: PathBuf, realtime: bool },
 }
 
+/// How long, and how much, unrelated traffic waits in memory for the next look at the game's ports.
+const HOLD_MS: i64 = 3_000;
+const HOLD_BYTES: usize = 32 << 20;
+
 /// Saves frames to a pcap file only its owner can read.
 pub struct Recording {
     pub path: PathBuf,
@@ -45,6 +49,56 @@ impl Recording {
             let ports = ports.lock();
             ports.contains(&seg.src.1) || ports.contains(&seg.dst.1)
         })
+    }
+}
+
+struct Held {
+    header: PacketHeader,
+    data: Vec<u8>,
+    seg: Segment,
+}
+
+struct Recorder {
+    file: Savefile,
+    recording: Recording,
+    /// Frames that may turn out to be a connection the game just opened.
+    held: VecDeque<Held>,
+    held_bytes: usize,
+    started: bool,
+}
+
+impl Recorder {
+    fn frame(&mut self, packet: &Packet, seg: &Segment) {
+        if !self.recording.wants(seg) {
+            self.held_bytes += packet.data.len();
+            self.held.push_back(Held {
+                header: *packet.header,
+                data: packet.data.to_vec(),
+                seg: seg.clone(),
+            });
+            while self.held.front().is_some_and(|h| {
+                seg.captured_at_ms - h.seg.captured_at_ms > HOLD_MS || self.held_bytes > HOLD_BYTES
+            }) {
+                let dropped = self.held.pop_front().map_or(0, |h| h.data.len());
+                self.held_bytes -= dropped;
+            }
+            return;
+        }
+        if !self.started {
+            self.started = true;
+            info!("The game's traffic is being recorded");
+        }
+        for h in std::mem::take(&mut self.held) {
+            if self.recording.wants(&h.seg) {
+                self.held_bytes -= h.data.len();
+                self.file.write(&Packet::new(&h.header, &h.data));
+            } else {
+                self.held.push_back(h);
+            }
+        }
+        self.file.write(packet);
+        // The daemon is stopped by a signal, which skips the buffer's flush.
+        let _ = self.file.flush();
     }
 }
 
@@ -107,8 +161,14 @@ fn pump<T: pcap::Activated + ?Sized>(
         Some(recording) => {
             let path = &recording.path;
             create_private(path).with_context(|| format!("cannot write {}", path.display()))?;
-            info!("Recording raw frames to {}", path.display());
-            Some((cap.savefile(path)?, recording))
+            info!("Recording to {}", path.display());
+            Some(Recorder {
+                file: cap.savefile(path)?,
+                recording,
+                held: VecDeque::new(),
+                held_bytes: 0,
+                started: false,
+            })
         }
         None => None,
     };
@@ -136,10 +196,8 @@ fn pump<T: pcap::Activated + ?Sized>(
         let Some(seg) = decode(link, packet.data, ms) else {
             continue;
         };
-        if let Some((s, _)) = saver.as_mut().filter(|(_, r)| r.wants(&seg)) {
-            s.write(&packet);
-            // The daemon is stopped by a signal, which skips the buffer's flush.
-            let _ = s.flush();
+        if let Some(recorder) = saver.as_mut() {
+            recorder.frame(&packet, &seg);
         }
         if tx.send(seg).is_err() {
             return Ok(());
@@ -288,6 +346,45 @@ mod tests {
         assert!(!recording.wants(&segment(22, 50_001)));
         recording.ports = None;
         assert!(recording.wants(&segment(22, 50_001)));
+    }
+
+    #[test]
+    fn a_new_connections_first_frames_are_recorded_once_its_port_is_known() {
+        let ports = Arc::new(Mutex::new(HashSet::from([50_000])));
+        let path = std::env::temp_dir().join(format!("aion2-held-{}.pcap", std::process::id()));
+        let dead = Capture::dead(Linktype::ETHERNET).unwrap();
+        let mut recorder = Recorder {
+            file: dead.savefile(&path).unwrap(),
+            recording: Recording {
+                path: path.clone(),
+                ports: Some(ports.clone()),
+            },
+            held: VecDeque::new(),
+            held_bytes: 0,
+            started: false,
+        };
+        let mut send = |port: u16, at: i64, mark: u8| {
+            // SAFETY: a PacketHeader is plain integers.
+            let mut header: PacketHeader = unsafe { std::mem::zeroed() };
+            (header.caplen, header.len) = (1, 1);
+            let mut seg = segment(13328, port);
+            seg.captured_at_ms = at;
+            recorder.frame(&Packet::new(&header, &[mark]), &seg);
+        };
+        send(50_001, 0, 1); // too old by the time its port is known
+        send(50_001, 4_000, 2);
+        send(22, 4_000, 3);
+        send(50_000, 4_100, 4);
+        ports.lock().insert(50_001);
+        send(50_001, 4_200, 5);
+        drop(recorder);
+        let mut file = Capture::from_file(&path).unwrap();
+        let mut saved = Vec::new();
+        while let Ok(p) = file.next_packet() {
+            saved.push(p.data[0]);
+        }
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(saved, vec![4, 2, 5]);
     }
 
     #[cfg(unix)]

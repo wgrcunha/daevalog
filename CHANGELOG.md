@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Live meter: an HPS choice under Numbers in Customize (Linux) ranks the party by
-  healing, with each player's healing, HPS and share. It's raw healing, overheal
+  healing, with each player's HPS and share. It's raw healing, overheal
   included, from the fight's first hit to its last. DPS + HPS shows both rates side
   by side, ranked by damage
 - HPS in the live meter also shows effective HPS and OH %, an estimate of each

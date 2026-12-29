@@ -149,6 +149,12 @@ fn spawns(data: &[u8]) -> Vec<(i32, Spawn)> {
     out
 }
 
+/// The players spawning in `data` and their faction: 1 Elyos, 2 Asmodian.
+pub fn factions(data: &[u8]) -> Vec<(i32, u8)> {
+    let spawns = spawns(data).into_iter();
+    spawns.map(|(id, s)| (id, s.faction)).collect()
+}
+
 fn spawn(body: &[u8]) -> Option<(i32, Spawn)> {
     let id = read_varint(body, 0);
     if id.length <= 0 || !(100..=9_999_999).contains(&id.value) {

@@ -89,6 +89,13 @@ Item {
         return t;
     }
 
+    // How much of the healing the overheal estimate is based on, 0 to 1.
+    readonly property real overhealCoverage: {
+        let t = 0;
+        for (const p of players) t += (p.heal || 0) * (p.overhealCoverage || 0);
+        return totalHeal > 0 ? t / totalHeal : 0;
+    }
+
     readonly property int totalDeaths: {
         let t = 0;
         for (const p of players) t += p.deaths || 0;

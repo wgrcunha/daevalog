@@ -167,6 +167,16 @@ OverlayWidget {
             }
 
             Text {
+                visible: meter.metric === "hps" && meter.rows.length > 0
+                text: meter.client.overhealCoverage > 0
+                    ? "Overheal is an estimate, from " + Theme.percent(meter.client.overhealCoverage, 0) + " of the healing"
+                    : "No overheal estimate: nobody healed has a known max HP"
+                color: Theme.faint
+                font.pixelSize: Theme.fontSmall
+                font.family: Theme.fontFamily
+            }
+
+            Text {
                 visible: meter.rows.length === 0
                 text: {
                     const c = meter.client.capture;

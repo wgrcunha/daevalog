@@ -3,11 +3,14 @@
 //! Each TCP segment is decoded down to its payload and handed to the
 //! reassembler. Nothing here knows about the game.
 
+use std::collections::HashSet;
 use std::net::IpAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::SyncSender;
 
 use anyhow::{Context, Result};
+use parking_lot::Mutex;
 use pcap::{Capture, Linktype};
 use tracing::{info, warn};
 
@@ -29,9 +32,40 @@ pub enum Source {
     File { path: PathBuf, realtime: bool },
 }
 
+/// Saves frames to a pcap file only its owner can read.
+pub struct Recording {
+    pub path: PathBuf,
+    /// Only frames to or from these local ports; None saves them all.
+    pub ports: Option<Arc<Mutex<HashSet<u16>>>>,
+}
+
+impl Recording {
+    fn wants(&self, seg: &Segment) -> bool {
+        self.ports.as_ref().is_none_or(|ports| {
+            let ports = ports.lock();
+            ports.contains(&seg.src.1) || ports.contains(&seg.dst.1)
+        })
+    }
+}
+
+/// libpcap would create the file with the default permissions.
+fn create_private(path: &Path) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        const OWNER_ONLY: u32 = 0o600;
+        let file = options.mode(OWNER_ONLY).open(path)?;
+        file.set_permissions(std::fs::Permissions::from_mode(OWNER_ONLY))
+    }
+    #[cfg(not(unix))]
+    options.open(path).map(drop)
+}
+
 /// Opens the source and pushes segments into `tx` until it ends (file) or
-/// fails (live). `record` saves every captured frame to a pcap file as well.
-pub fn run(source: Source, record: Option<PathBuf>, tx: SyncSender<Segment>) -> Result<()> {
+/// fails (live). `record` saves captured frames to a pcap file as well.
+pub fn run(source: Source, record: Option<Recording>, tx: SyncSender<Segment>) -> Result<()> {
     match source {
         Source::Live { iface } => {
             let cap = Capture::from_device(iface.as_str())
@@ -64,15 +98,17 @@ pub fn run(source: Source, record: Option<PathBuf>, tx: SyncSender<Segment>) -> 
 
 fn pump<T: pcap::Activated + ?Sized>(
     mut cap: Capture<T>,
-    record: Option<PathBuf>,
+    record: Option<Recording>,
     tx: SyncSender<Segment>,
     realtime: bool,
 ) -> Result<()> {
     let link = cap.get_datalink();
     let mut saver = match record {
-        Some(path) => {
+        Some(recording) => {
+            let path = &recording.path;
+            create_private(path).with_context(|| format!("cannot write {}", path.display()))?;
             info!("Recording raw frames to {}", path.display());
-            Some(cap.savefile(&path)?)
+            Some((cap.savefile(path)?, recording))
         }
         None => None,
     };
@@ -84,11 +120,6 @@ fn pump<T: pcap::Activated + ?Sized>(
             Err(pcap::Error::NoMorePackets) => return Ok(()),
             Err(e) => return Err(e.into()),
         };
-        if let Some(s) = saver.as_mut() {
-            s.write(&packet);
-            // The daemon is stopped by a signal, which skips the buffer's flush.
-            let _ = s.flush();
-        }
         let ts = packet.header.ts;
         // timeval fields are 32-bit on Windows, even on x64.
         #[cfg(windows)]
@@ -102,9 +133,15 @@ fn pump<T: pcap::Activated + ?Sized>(
                 std::thread::sleep(wait);
             }
         }
-        if let Some(seg) = decode(link, packet.data, ms)
-            && tx.send(seg).is_err()
-        {
+        let Some(seg) = decode(link, packet.data, ms) else {
+            continue;
+        };
+        if let Some((s, _)) = saver.as_mut().filter(|(_, r)| r.wants(&seg)) {
+            s.write(&packet);
+            // The daemon is stopped by a signal, which skips the buffer's flush.
+            let _ = s.flush();
+        }
+        if tx.send(seg).is_err() {
             return Ok(());
         }
     }
@@ -222,6 +259,49 @@ pub fn default_route_iface() -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn segment(src: u16, dst: u16) -> Segment {
+        let ip = IpAddr::from([192, 0, 2, 1]);
+        Segment {
+            src: (ip, src),
+            dst: (ip, dst),
+            seq: 0,
+            ack: 0,
+            syn: false,
+            fin_or_rst: false,
+            payload: Vec::new(),
+            captured_at_ms: 0,
+        }
+    }
+
+    #[test]
+    fn a_recording_keeps_only_the_games_connections() {
+        let ports = Arc::new(Mutex::new(HashSet::new()));
+        let mut recording = Recording {
+            path: PathBuf::new(),
+            ports: Some(ports.clone()),
+        };
+        assert!(!recording.wants(&segment(13328, 50_000)), "no game yet");
+        ports.lock().insert(50_000);
+        assert!(recording.wants(&segment(13328, 50_000)));
+        assert!(recording.wants(&segment(50_000, 13328)));
+        assert!(!recording.wants(&segment(22, 50_001)));
+        recording.ports = None;
+        assert!(recording.wants(&segment(22, 50_001)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_recording_is_readable_by_its_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::temp_dir().join(format!("aion2-rec-{}.pcap", std::process::id()));
+        std::fs::write(&path, "an older recording").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        create_private(&path).unwrap();
+        let meta = std::fs::metadata(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!((meta.permissions().mode() & 0o777, meta.len()), (0o600, 0));
+    }
 
     #[test]
     fn decodes_an_ethernet_ipv4_tcp_frame() {

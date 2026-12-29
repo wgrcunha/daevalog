@@ -13,7 +13,7 @@ Item {
         spacing: Theme.colSpacing
         Repeater {
             model: header.metric === "hps"
-                ? [["CP", Theme.colCp], ["Healing", Theme.colDamage], ["HPS", Theme.colDps], ["%", Theme.colShare]]
+                ? [["CP", Theme.colCp], ["HPS", Theme.colDamage], ["Eff. HPS", Theme.colDps], ["%", Theme.colShare], ["OH %", Theme.colCrit]]
                 : header.metric === "dpsHps"
                 ? [["CP", Theme.colCp], ["DPS", Theme.colDamage], ["HPS", Theme.colDps], ["DPS %", Theme.colShare], ["Crit", Theme.colCrit]]
                 : [["CP", Theme.colCp], ["Damage", Theme.colDamage], ["DPS", Theme.colDps], ["%", Theme.colShare], ["Crit", Theme.colCrit]]

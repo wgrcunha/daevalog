@@ -6,6 +6,11 @@
   healing, with each player's healing, HPS and share. It's raw healing, overheal
   included, from the fight's first hit to its last. DPS + HPS shows both rates side
   by side, ranked by damage
+- HPS in the live meter also shows effective HPS and OH %, an estimate of each
+  healer's overheal, and how much of the healing it covers. It isn't checked against
+  a real fight yet, and heals on you aren't covered
+- `--record` saves only the game's connections, to a file only you can read, and
+  `scripts/record-fight.sh` records a fight next to the running meter
 - Healers who dealt no damage now show in the live meter, the history and Analytics
 - Windows: Daevalog runs on Windows 10/11 x64, looking and working as on Linux:
   the widgets over the game (meter, skills, boss HP, ping, history, pet souls,

@@ -19,6 +19,7 @@ mod ipc;
 mod ipc;
 mod kina;
 mod meter;
+mod overheal;
 mod own_cp;
 mod pets;
 mod pvp;
@@ -43,6 +44,7 @@ use crate::dispatch::{CaptureStatus, Dispatcher};
 use crate::history::History;
 use crate::ipc::{Clients, Command};
 use crate::meter::Meter;
+use crate::overheal::Overheal;
 use crate::pets::Pets;
 
 const USAGE: &str = "\
@@ -53,7 +55,7 @@ USAGE: aion2-meterd [OPTIONS]
   --iface NAME      capture interface (default: the one with the default route)
   --pcap FILE       replay a capture file instead of capturing live
   --realtime        with --pcap, replay at the original pace
-  --record FILE     also save every captured frame to FILE (pcap), for bug reports
+  --record FILE     also save the game's traffic to FILE (pcap), readable only by you
   --data DIR        A2Tools data directory (skill/NPC names)
   --lang CODE       language for skill and NPC names (en, de, fr, ko, ...; default en)
   --socket PATH     overlay socket (default: $XDG_RUNTIME_DIR/aion2-meter.sock)
@@ -237,7 +239,13 @@ fn main() -> Result<()> {
     let npcs = Arc::new(npcs);
     let ping = Arc::new(PingTracker::new());
     let calc = DpsCalculator::new(storage.clone(), skills.clone(), npcs.clone(), ping.clone());
-    let meter = Arc::new(Mutex::new(Meter::new(calc, storage.clone(), ping.clone())));
+    let overheal = Arc::new(Mutex::new(Overheal::default()));
+    let meter = Arc::new(Mutex::new(Meter::new(
+        calc,
+        storage.clone(),
+        ping.clone(),
+        overheal.clone(),
+    )));
     let history = Arc::new(History::new(data_home().join("fights"))?);
     // Fills the summary cache, so the first analytics open doesn't wait on every file.
     std::thread::spawn({
@@ -252,7 +260,7 @@ fn main() -> Result<()> {
     let mut characters =
         characters::Characters::load(data_home().join("characters.json"), servers_json.as_deref());
     {
-        let (pets, cubes) = (pets.clone(), cubes.clone());
+        let (pets, cubes, storage) = (pets.clone(), cubes.clone(), storage.clone());
         // shortcut: stamped with the wall clock, so a replayed capture's farming rate is off; fine for live use.
         a2tools::capture::frame_tap::set(Some(Arc::new(move |packet: &[u8]| {
             let now = now_ms();
@@ -262,6 +270,9 @@ fn main() -> Result<()> {
             kina::frame(packet);
             characters::frame(packet);
             pvp::frame(packet);
+            overheal
+                .lock()
+                .frame(packet, a2tools::clock::now_ms(), &storage);
         })));
     }
 
@@ -308,9 +319,13 @@ fn main() -> Result<()> {
             capture::Source::Live { iface }
         }
     };
+    let game_ports = Arc::new(Mutex::new(HashSet::new()));
     {
         let status = status.clone();
-        let record = args.record.clone();
+        let record = args.record.clone().map(|path| capture::Recording {
+            path,
+            ports: (!replay).then(|| game_ports.clone()),
+        });
         std::thread::Builder::new()
             .name("capture".into())
             .spawn(move || match capture::run(source, record, seg_tx) {
@@ -343,6 +358,7 @@ fn main() -> Result<()> {
                 } else {
                     game::scan()
                 };
+                *game_ports.lock() = game.local_ports.clone();
                 dispatcher.on_game_state(&game);
                 let mut last_scan = Instant::now();
                 loop {
@@ -366,6 +382,7 @@ fn main() -> Result<()> {
                     };
                     if !replay && last_scan.elapsed() >= Duration::from_secs(2) {
                         game = game::scan();
+                        *game_ports.lock() = game.local_ports.clone();
                         dispatcher.on_game_state(&game);
                         last_scan = Instant::now();
                     }
@@ -382,6 +399,7 @@ fn main() -> Result<()> {
                             && last_scan.elapsed() >= Duration::from_millis(250)
                         {
                             game = game::scan();
+                            *game_ports.lock() = game.local_ports.clone();
                             dispatcher.on_game_state(&game);
                             last_scan = Instant::now();
                         }

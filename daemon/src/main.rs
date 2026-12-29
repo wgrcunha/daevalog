@@ -559,6 +559,7 @@ fn save_fights(
 ) {
     let me = storage.local_player_id();
     for mut record in records {
+        history::add_healers(&mut record, storage);
         unmask_names(&mut record, storage);
         // Yours as the game last stated it when no roster did, as on the live meter.
         if own_cp::get() > 0 {

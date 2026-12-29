@@ -319,7 +319,7 @@ ShellRoot {
     }
 
     function focusNextPlayer() {
-        const ps = client.players;
+        const ps = meterWidget.ranked;
         if (!ps.length) return;
         const cur = client.state ? client.state.skillsOf : null;
         const i = ps.findIndex(p => p.id === cur);

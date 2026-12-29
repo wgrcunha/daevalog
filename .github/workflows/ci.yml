@@ -23,6 +23,7 @@ jobs:
       - run: python3 scripts/test-daemon.py --daemon target/debug/aion2-meterd
       - run: for f in scripts/*.sh scripts/aion2-meter; do bash -n "$f"; done
       - run: node scripts/test-editor-guides.js
+      - run: node scripts/test-meter-ranking.js
       - run: node scripts/test-pets-page.js
       - run: node scripts/test-cube-alert.js
       - run: node scripts/test-event-alert.js

@@ -1,6 +1,6 @@
 import QtQuick
 
-// Ranked players on the current target: DPS, damage, share and crit rate.
+// Ranked players on the current target: DPS, damage, share and crit rate, their healing, or both.
 OverlayWidget {
     id: meter
 
@@ -10,9 +10,19 @@ OverlayWidget {
     defaultPos: Qt.point(24, Math.min(Math.round(544 * hud), (screen ? screen.height : 1440) - 556))
 
     readonly property int width_: Math.round(390 * Theme.scale)
-    readonly property var rows: client.players.slice(0, settings.maxRows)
-    readonly property real topDamage: rows.length ? rows[0].damage : 1
-    readonly property var localRow: client.players.find(p => p.isLocal)
+    readonly property string metric: settings.meterMetric
+    readonly property bool twoRates: metric === "dpsHps"
+    readonly property var ranked: rankBy(client.players, metric)
+    readonly property var rows: ranked.slice(0, settings.maxRows)
+    readonly property real topAmount: rows.length ? Math.max(1, amount(rows[0], metric)) : 1
+    readonly property var localRow: ranked.find(p => p.isLocal)
+
+    function amount(p, metric) { return metric === "hps" ? p.heal : p.damage; }
+    // The daemon already ranks by damage.
+    function rankBy(players, metric) {
+        if (metric !== "hps") return players;
+        return players.filter(p => p.heal > 0).sort((a, b) => b.heal - a.heal || a.id - b.id);
+    }
 
     // A click on a row (edit mode, or in game with "Drag widgets in game") shows that player's skills.
     onTapped: (x, y) => {
@@ -59,7 +69,7 @@ OverlayWidget {
             }
         }
 
-        // Party total, the headline number: DPS big, damage and deaths beside it.
+        // Party total, the headline number: DPS (or HPS) big, the amount and deaths beside it.
         Item {
             visible: meter.rows.length > 0
             width: meter.width_ - Theme.pad * 2
@@ -68,9 +78,8 @@ OverlayWidget {
                 id: partyDps
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
-                text: meter.settings.meterMetric === "damage"
-                      ? Theme.compact(meter.client.totalDamage)
-                      : Theme.compact(meter.client.totalDps) + "/s"
+                text: meter.metric === "damage" ? Theme.compact(meter.client.totalDamage)
+                    : Theme.compact(meter.metric === "hps" ? meter.client.totalHps : meter.client.totalDps) + "/s"
                 color: Theme.text
                 font.pixelSize: Math.round(24 * Theme.scale)
                 font.family: Theme.fontFamily
@@ -81,10 +90,30 @@ OverlayWidget {
                 anchors.left: partyDps.right
                 anchors.leftMargin: Theme.pad
                 anchors.baseline: partyDps.baseline
-                text: "party " + (meter.settings.meterMetric === "damage" ? "damage" : "DPS")
+                id: partyLabel
+                text: meter.twoRates ? "DPS" : "party " + ({ damage: "damage", hps: "HPS" }[meter.metric] || "DPS")
                 color: Theme.faint
                 font.pixelSize: Theme.fontSmall
                 font.family: Theme.fontFamily
+            }
+            Text {
+                id: partyHps
+                visible: meter.twoRates
+                anchors.left: partyLabel.right
+                anchors.leftMargin: Theme.pad * 2
+                anchors.baseline: partyDps.baseline
+                text: Theme.compact(meter.client.totalHps) + "/s"
+                color: Theme.text
+                font: partyDps.font
+            }
+            Text {
+                visible: meter.twoRates
+                anchors.left: partyHps.right
+                anchors.leftMargin: Theme.pad
+                anchors.baseline: partyDps.baseline
+                text: "HPS"
+                color: Theme.faint
+                font: partyLabel.font
             }
             Text {
                 anchors.right: parent.right
@@ -92,7 +121,8 @@ OverlayWidget {
                 text: {
                     const n = meter.client.totalDeaths;
                     const deaths = n + (n === 1 ? " death" : " deaths");
-                    return meter.settings.meterMetric === "damage" ? deaths
+                    return meter.metric === "damage" || meter.twoRates ? deaths
+                         : meter.metric === "hps" ? deaths + "   " + Theme.compact(meter.client.totalHeal) + " healed"
                          : deaths + "   " + Theme.compact(meter.client.totalDamage) + " total";
                 }
                 color: Theme.dim
@@ -103,7 +133,7 @@ OverlayWidget {
         }
 
         MeterHeader {
-            metric: meter.settings.meterMetric
+            metric: meter.metric
             visible: meter.rows.length > 0
             width: meter.width_ - Theme.pad * 2
         }
@@ -115,25 +145,25 @@ OverlayWidget {
             Repeater {
                 model: meter.rows
                 PlayerBar {
-                    metric: meter.settings.meterMetric
+                    metric: meter.metric
                     required property var modelData
                     required property int index
                     width: meter.width_ - Theme.pad * 2
                     player: modelData
                     rank: index + 1
-                    fraction: modelData.damage / meter.topDamage
+                    fraction: meter.amount(modelData, meter.metric) / meter.topAmount
                     focused: meter.client.state && meter.client.state.skillsOf === modelData.id && !modelData.isLocal
                 }
             }
 
             // You, when you are below the cut.
             PlayerBar {
-                metric: meter.settings.meterMetric
+                metric: meter.metric
                 visible: meter.localRow !== undefined && !meter.rows.some(r => r.isLocal)
                 width: meter.width_ - Theme.pad * 2
                 player: meter.localRow || null
-                rank: meter.client.players.indexOf(meter.localRow) + 1
-                fraction: meter.localRow ? meter.localRow.damage / meter.topDamage : 0
+                rank: meter.ranked.indexOf(meter.localRow) + 1
+                fraction: meter.localRow ? meter.amount(meter.localRow, meter.metric) / meter.topAmount : 0
             }
 
             Text {
@@ -144,7 +174,7 @@ OverlayWidget {
                     if (c && c.error) return "Capture error — see the status widget";
                     if (c && !c.gameRunning) return "Waiting for AION 2…";
                     if (c && !c.locked) return "Waiting for game traffic…";
-                    return "No damage yet";
+                    return meter.metric === "hps" ? "No healing yet" : "No damage yet";
                 }
                 color: Theme.faint
                 font.pixelSize: Theme.fontSmall

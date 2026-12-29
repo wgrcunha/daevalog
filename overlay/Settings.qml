@@ -30,7 +30,7 @@ Item {
     readonly property var widgets: adapter.widgets
     // Three saved layouts: each a copy of `widgets`, or null.
     readonly property var layouts: adapter.layouts
-    // What the meter and the history show per player: "both", "damage" or "dps".
+    // What the meter and the history show per player: "both", "damage" or "dps"; the meter also "hps" or "dpsHps".
     readonly property string meterMetric: adapter.meterMetric
     readonly property string historyMetric: adapter.historyMetric
     // Edit mode: snap dragged widgets to a grid of this many pixels.

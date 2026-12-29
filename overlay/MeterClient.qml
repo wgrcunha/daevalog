@@ -77,6 +77,18 @@ Item {
         return t;
     }
 
+    readonly property real totalHps: {
+        let t = 0;
+        for (const p of players) t += p.hps || 0;
+        return t;
+    }
+
+    readonly property real totalHeal: {
+        let t = 0;
+        for (const p of players) t += p.heal || 0;
+        return t;
+    }
+
     readonly property int totalDeaths: {
         let t = 0;
         for (const p of players) t += p.deaths || 0;

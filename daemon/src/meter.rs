@@ -2,13 +2,14 @@
 //! draws: ranked players, the focused player's skills, the target's HP, the
 //! fight timer and ping.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use a2tools::combat::data_storage::DataStorage;
+use a2tools::combat::data_storage::{DataStorage, PartyMember};
 use a2tools::combat::dps_calculator::DpsCalculator;
 use a2tools::combat::ping_tracker::PingTracker;
 use a2tools::entity::dps_data::DpsData;
+use a2tools::entity::job_class::JobClass;
 use a2tools::entity::summon_resolver;
 use serde::Serialize;
 
@@ -26,6 +27,11 @@ pub struct PlayerRow {
     pub dps: f64,
     pub damage: f64,
     pub share: f64,
+    /// Raw healing done inside the fight, overheal included.
+    pub heal: i64,
+    pub hps: f64,
+    /// Percent of the healing of everyone listed.
+    pub heal_share: f64,
     pub crit_rate: f64,
     pub is_local: bool,
     /// From the party roster; 0 for players outside your party.
@@ -82,6 +88,14 @@ pub struct OverlayState {
     pub character: Option<String>,
 }
 
+/// One player's healing inside the shown fight.
+#[derive(Debug, Clone, Default)]
+struct Healing {
+    amount: i64,
+    /// From the healing skills; None when only class-less ones (potions) healed.
+    job: Option<JobClass>,
+}
+
 pub struct Meter {
     pub calc: DpsCalculator,
     storage: Arc<DataStorage>,
@@ -89,9 +103,10 @@ pub struct Meter {
     pub focus: Option<i32>,
     details_gen: i64,
     details_focus: Option<i32>,
-    details_target: i32,
+    details_targets: Vec<i32>,
     crit_by_actor: HashMap<i32, f64>,
     skills: Vec<SkillRow>,
+    heals: BTreeMap<i32, Healing>,
     /// The shown fight's first and last hit (ms), from the last details refresh.
     fight: (i64, i64),
 }
@@ -105,9 +120,10 @@ impl Meter {
             focus: None,
             details_gen: -1,
             details_focus: None,
-            details_target: 0,
+            details_targets: Vec::new(),
             crit_by_actor: HashMap::new(),
             skills: Vec::new(),
+            heals: BTreeMap::new(),
             fight: (0, 0),
         }
     }
@@ -115,20 +131,31 @@ impl Meter {
     pub fn state(&mut self, capture: CaptureStatus) -> OverlayState {
         let dps: DpsData = self.calc.get_dps();
         let local = dps.local_player_id.map(|id| id as i32);
-        let skills_of = self.focus.filter(|id| dps.map.contains_key(id)).or(local);
+        let skills_of = self
+            .focus
+            .filter(|id| dps.map.contains_key(id) || self.heals.contains_key(id))
+            .or(local);
+        let targets: Vec<i32> = if dps.detail_target_ids.is_empty() {
+            (dps.target_id != 0)
+                .then_some(dps.target_id)
+                .into_iter()
+                .collect()
+        } else {
+            dps.detail_target_ids.clone()
+        };
         let seconds = (dps.battle_time as f64 / 1000.0).max(1.0);
 
         // Per-skill details are heavier than the totals: redone only when
-        // there was new damage, or the focus or target changed.
+        // there was new damage, or the focus or targets changed.
         let generation = self.storage.damage_generation();
         if generation != self.details_gen
             || skills_of != self.details_focus
-            || dps.target_id != self.details_target
+            || targets != self.details_targets
         {
             self.details_gen = generation;
             self.details_focus = skills_of;
-            self.details_target = dps.target_id;
-            self.refresh_details(&dps, skills_of, seconds);
+            self.refresh_details(&dps, &targets, skills_of, seconds);
+            self.details_targets = targets;
         }
 
         // A2Tools' window for a saved fight's deaths: its hits, plus 5s for a wipe.
@@ -139,10 +166,15 @@ impl Meter {
         } else {
             Vec::new()
         };
+        // The roster's, like everyone else's: the live one sinks under a boss's
+        // debuffs (193K read 148.5K on Judge Urahum, 2026-11-09). Solo, the live one.
+        let combat_power = |id: i32, roster: i64| match crate::own_cp::get() {
+            cp if cp > 0 && roster == 0 && Some(id) == local => cp,
+            _ => roster,
+        };
         let mut players: Vec<PlayerRow> = dps
             .map
             .iter()
-            .filter(|(_, p)| p.amount > 0.0)
             .map(|(&id, p)| PlayerRow {
                 id,
                 name: if p.nickname.is_empty() {
@@ -155,17 +187,21 @@ impl Meter {
                 dps: p.dps,
                 damage: p.amount,
                 share: p.damage_contribution,
+                heal: 0,
+                hps: 0.0,
+                heal_share: 0.0,
                 crit_rate: self.crit_by_actor.get(&id).copied().unwrap_or(0.0),
                 is_local: Some(id) == local,
-                // The roster's, like everyone else's: the live one sinks under a boss's
-                // debuffs (193K read 148.5K on Judge Urahum, 2026-11-09). Solo, the live one.
-                combat_power: match crate::own_cp::get() {
-                    cp if cp > 0 && p.combat_power == 0 && Some(id) == local => cp,
-                    _ => p.combat_power,
-                },
-                deaths: deaths.iter().filter(|d| d.0 == id).count(),
+                combat_power: combat_power(id, p.combat_power),
+                deaths: 0,
             })
             .collect();
+        let group_fight = dps.target_is_boss || self.storage.current_dungeon_id() > 0;
+        self.add_healing(&mut players, local, seconds, group_fight, combat_power);
+        players.retain(|p| p.damage > 0.0 || p.heal > 0);
+        for p in &mut players {
+            p.deaths = deaths.iter().filter(|d| d.0 == p.id).count();
+        }
         players.sort_by(|a, b| b.damage.total_cmp(&a.damage).then(a.id.cmp(&b.id)));
 
         let target = (dps.target_id != 0).then(|| Target {
@@ -193,23 +229,136 @@ impl Meter {
         }
     }
 
-    fn refresh_details(&mut self, dps: &DpsData, skills_of: Option<i32>, seconds: f64) {
-        let targets: Vec<i32> = if dps.detail_target_ids.is_empty() {
-            (dps.target_id != 0)
-                .then_some(dps.target_id)
-                .into_iter()
-                .collect()
-        } else {
-            dps.detail_target_ids.clone()
-        };
+    /// Puts each healer's total on their row, adding rows for those who dealt no damage.
+    fn add_healing(
+        &self,
+        players: &mut Vec<PlayerRow>,
+        local: Option<i32>,
+        seconds: f64,
+        group_fight: bool,
+        combat_power: impl Fn(i32, i64) -> i64,
+    ) {
+        let party = self.storage.get_party_members();
+        for (&healer, healing) in &self.heals {
+            let name = self.storage.get_nickname(healer).unwrap_or_default();
+            let same = |p: &&mut PlayerRow| p.id == healer || (!name.is_empty() && p.name == name);
+            if let Some(row) = players.iter_mut().find(same) {
+                row.heal += healing.amount;
+                if let Some(job) = healing.job.filter(|_| row.job_key.is_empty()) {
+                    let (key, name) = job_names(job.class_name());
+                    (row.job_key, row.job) = (key.to_string(), name.to_string());
+                }
+                continue;
+            }
+            let mine = local.filter(|&me| {
+                me == healer
+                    || (!name.is_empty() && self.storage.get_nickname(me).as_ref() == Some(&name))
+            });
+            let member = party.get(&name);
+            if mine.is_none() && is_bystander(&name, healing.job, &party, group_fight) {
+                continue;
+            }
+            let id = mine.unwrap_or(healer);
+            let job = healing.job.or(member.and_then(|m| m.job));
+            let (job_key, job) = job_names(job.map_or("", |j| j.class_name()));
+            players.push(PlayerRow {
+                id,
+                name: if name.is_empty() {
+                    format!("#{id}")
+                } else {
+                    name
+                },
+                job: job.to_string(),
+                job_key: job_key.to_string(),
+                dps: 0.0,
+                damage: 0.0,
+                share: 0.0,
+                heal: healing.amount,
+                hps: 0.0,
+                heal_share: 0.0,
+                crit_rate: 0.0,
+                is_local: mine.is_some(),
+                combat_power: combat_power(id, member.map_or(0, |m| m.combat_power)),
+                deaths: 0,
+            });
+        }
+        let total: i64 = players.iter().map(|p| p.heal).sum();
+        for p in players.iter_mut().filter(|p| p.heal > 0) {
+            p.hps = p.heal as f64 / seconds;
+            p.heal_share = p.heal as f64 / total as f64 * 100.0;
+        }
+    }
+
+    /// Everyone's healing inside `windows`, under the ids damage is shown under.
+    fn healing_in(
+        &self,
+        windows: Vec<(i64, i64)>,
+        dps: &DpsData,
+        targets: &[i32],
+        summons: &HashMap<i32, i32>,
+    ) -> BTreeMap<i32, Healing> {
+        let mut heals: BTreeMap<i32, Healing> = BTreeMap::new();
+        if windows.is_empty() {
+            return heals;
+        }
+        let mut row_ids: HashMap<i32, i32> = HashMap::new();
+        for (actor, skills) in self.storage.get_heal_snapshot() {
+            let owner = summon_resolver::resolve(actor, summons);
+            for ((code, _), skill) in skills {
+                // A heal has no target, so each tick is checked once against all the windows.
+                let amount: i64 = skill
+                    .ticks
+                    .iter()
+                    .filter(|(at, _)| windows.iter().any(|(from, to)| from <= at && at <= to))
+                    .map(|(_, amount)| amount)
+                    .sum();
+                if owner <= 0 || amount <= 0 {
+                    continue;
+                }
+                let id = *row_ids
+                    .entry(owner)
+                    .or_insert_with(|| self.row_id(owner, dps, targets));
+                let healing = heals.entry(id).or_default();
+                healing.amount += amount;
+                healing.job = healing.job.or(JobClass::convert_from_skill(code));
+            }
+        }
+        heals
+    }
+
+    /// The row an actor's damage is on: A2Tools folds a summon it never saw spawn into its owner.
+    fn row_id(&self, actor: i32, dps: &DpsData, targets: &[i32]) -> i32 {
+        let name = self.storage.get_nickname(actor);
+        if dps.map.contains_key(&actor)
+            || name.is_some_and(|n| dps.map.values().any(|p| p.nickname == n))
+        {
+            return actor;
+        }
+        targets
+            .iter()
+            .flat_map(|&t| self.calc.get_hover_details(t, Some(&[actor])).skills)
+            .map(|s| s.actor_id)
+            .find(|&id| id != actor)
+            .unwrap_or(actor)
+    }
+
+    fn refresh_details(
+        &mut self,
+        dps: &DpsData,
+        targets: &[i32],
+        skills_of: Option<i32>,
+        seconds: f64,
+    ) {
         let summons = self.storage.get_summon_data();
         let mut hits: HashMap<i32, (i64, i64)> = HashMap::new();
         let mut skills: HashMap<(i32, bool), SkillRow> = HashMap::new();
+        let mut windows = Vec::new();
         self.fight = (0, 0);
-        for &t in &targets {
+        for &t in targets {
             let details = self.calc.get_hover_details(t, None);
             if details.start_time > 0 {
                 let end = details.start_time + details.battle_time;
+                windows.push((details.start_time, end));
                 self.fight = match self.fight {
                     (0, _) => (details.start_time, end),
                     (s, e) => (s.min(details.start_time), e.max(end)),
@@ -245,6 +394,7 @@ impl Meter {
                 }
             }
         }
+        self.heals = self.healing_in(windows, dps, targets, &summons);
         self.crit_by_actor = hits
             .into_iter()
             .map(|(id, (crit, total))| {
@@ -279,6 +429,21 @@ impl Meter {
     }
 }
 
+/// Whether a healer who dealt no damage is a passer-by; `group_fight`: a boss or an instance.
+pub fn is_bystander(
+    name: &str,
+    job: Option<JobClass>,
+    party: &HashMap<String, PartyMember>,
+    group_fight: bool,
+) -> bool {
+    if party.contains_key(name) {
+        return false;
+    }
+    // Open-world parties send no roster, and a member's name can be missing.
+    let could_be_yours = party.is_empty() || name.is_empty();
+    job.is_none() || !group_fight || !could_be_yours
+}
+
 /// A2Tools names classes in Korean; the overlay wants a key and English.
 pub fn job_names(job: &str) -> (&'static str, &'static str) {
     match job {
@@ -306,7 +471,84 @@ pub fn faction_of(server_id: u16) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::faction_of;
+    use std::sync::Arc;
+
+    use a2tools::clock::set_override;
+    use a2tools::combat::data_storage::{DataStorage, PartyMember};
+    use a2tools::combat::dps_calculator::DpsCalculator;
+    use a2tools::combat::ping_tracker::PingTracker;
+    use a2tools::entity::damage_packet::ParsedDamagePacket;
+    use a2tools::entity::job_class::JobClass;
+    use a2tools::i18n::lookup::{NpcLookup, SkillLookup};
+
+    use super::{Meter, OverlayState, PlayerRow, faction_of};
+
+    const BOSS: i32 = 50_000;
+    const ADD: i32 = 50_001;
+    const GLADIATOR: i32 = 2259;
+    const CLERIC: i32 = 2260;
+    const GLADIATOR_HIT: i32 = 11_010_000;
+    const CLERIC_HIT: i32 = 17_010_000;
+    const CLERIC_HEAL: i32 = 17_120_000;
+    const POTION: i32 = 1_900_001;
+
+    fn hit(storage: &DataStorage, actor: i32, target: i32, skill: i32, at: i64) {
+        let mut p = ParsedDamagePacket::new();
+        p.set_actor_id(actor);
+        p.set_target_id(target);
+        p.set_skill_code(skill);
+        p.set_damage(500);
+        p.set_timestamp(at);
+        storage.append_damage(p);
+    }
+
+    /// A Gladiator (you) hits the boss from 1s to 11s; the Cleric never does.
+    fn fight() -> Arc<DataStorage> {
+        let storage = Arc::new(DataStorage::new());
+        storage.append_nickname_authoritative(GLADIATOR, "Naicha");
+        storage.append_nickname_authoritative(CLERIC, "Faffy");
+        storage.set_local_player_id(Some(GLADIATOR.into()));
+        storage.set_current_dungeon(600_011);
+        hit(&storage, GLADIATOR, BOSS, GLADIATOR_HIT, 1_000);
+        hit(&storage, GLADIATOR, BOSS, GLADIATOR_HIT, 11_000);
+        storage
+    }
+
+    fn meter(storage: &Arc<DataStorage>, mode: &str) -> Meter {
+        let ping = Arc::new(PingTracker::new());
+        let mut calc = DpsCalculator::new(
+            storage.clone(),
+            Arc::new(SkillLookup::new()),
+            Arc::new(NpcLookup::new()),
+            ping.clone(),
+        );
+        calc.set_target_selection_mode(mode);
+        Meter::new(calc, storage.clone(), ping)
+    }
+
+    fn state(storage: &Arc<DataStorage>, mode: &str) -> OverlayState {
+        meter(storage, mode).state(Default::default())
+    }
+
+    fn heals(state: &OverlayState) -> Vec<(i32, i64)> {
+        state.players.iter().map(|p| (p.id, p.heal)).collect()
+    }
+
+    fn row(state: &OverlayState, id: i32) -> &PlayerRow {
+        state.players.iter().find(|p| p.id == id).unwrap()
+    }
+
+    fn member(slot: u8, job: JobClass, combat_power: i64) -> PartyMember {
+        PartyMember {
+            slot,
+            level: 45,
+            gear_score: 1_700,
+            combat_power,
+            server_id: 0,
+            dbid: 0,
+            job: Some(job),
+        }
+    }
 
     #[test]
     fn a_server_id_names_its_faction() {
@@ -316,30 +558,135 @@ mod tests {
     }
 
     #[test]
+    fn a_healer_without_damage_has_a_row_with_their_healing() {
+        let storage = fight();
+        storage.append_heal(CLERIC, CLERIC_HEAL, 2_000, false, 2_000);
+        storage.append_heal(CLERIC, CLERIC_HEAL, 1_000, true, 11_000);
+        storage.append_heal(GLADIATOR, POTION, 1_000, false, 5_000);
+        let state = state(&storage, "lastHitByMe");
+        assert_eq!(heals(&state), vec![(GLADIATOR, 1_000), (CLERIC, 3_000)]);
+        let cleric = row(&state, CLERIC);
+        assert_eq!(
+            (cleric.name.as_str(), cleric.job_key.as_str()),
+            ("Faffy", "CLERIC")
+        );
+        assert_eq!((cleric.damage, cleric.dps, cleric.share), (0.0, 0.0, 0.0));
+        assert_eq!((cleric.hps, cleric.heal_share), (300.0, 75.0));
+        let you = row(&state, GLADIATOR);
+        assert_eq!((you.damage, you.share, you.hps), (1_000.0, 100.0, 100.0));
+    }
+
+    #[test]
+    fn heals_outside_the_fight_do_not_count() {
+        let storage = fight();
+        storage.append_heal(CLERIC, CLERIC_HEAL, 7_000, false, 999);
+        storage.append_heal(CLERIC, CLERIC_HEAL, 100, false, 1_000);
+        storage.append_heal(CLERIC, CLERIC_HEAL, 7_000, false, 11_001);
+        assert_eq!(heals(&state(&storage, "lastHitByMe"))[1], (CLERIC, 100));
+
+        let storage = fight();
+        storage.append_heal(CLERIC, CLERIC_HEAL, 7_000, false, 999);
+        assert_eq!(heals(&state(&storage, "lastHitByMe")), vec![(GLADIATOR, 0)]);
+    }
+
+    #[test]
+    fn a_heal_after_the_last_hit_counts_from_the_next_one() {
+        let storage = fight();
+        let mut meter = meter(&storage, "lastHitByMe");
+        meter.state(Default::default());
+        storage.append_heal(CLERIC, CLERIC_HEAL, 700, false, 12_000);
+        assert_eq!(
+            heals(&meter.state(Default::default())),
+            vec![(GLADIATOR, 0)]
+        );
+        hit(&storage, GLADIATOR, BOSS, GLADIATOR_HIT, 13_000);
+        let state = meter.state(Default::default());
+        assert_eq!(heals(&state), vec![(GLADIATOR, 0), (CLERIC, 700)]);
+    }
+
+    #[test]
+    fn overlapping_targets_count_a_heal_once() {
+        let storage = fight();
+        hit(&storage, GLADIATOR, ADD, GLADIATOR_HIT, 6_000);
+        hit(&storage, GLADIATOR, ADD, GLADIATOR_HIT, 9_000);
+        // On both, on the boss only, and in the gap before a third target.
+        storage.append_heal(CLERIC, CLERIC_HEAL, 100, false, 7_000);
+        storage.append_heal(CLERIC, CLERIC_HEAL, 20, false, 2_000);
+        storage.append_heal(CLERIC, CLERIC_HEAL, 5_000, false, 15_000);
+        hit(&storage, GLADIATOR, ADD + 1, GLADIATOR_HIT, 20_000);
+        assert_eq!(heals(&state(&storage, "allTargets"))[1], (CLERIC, 120));
+    }
+
+    #[test]
+    fn a_summons_healing_is_its_owners() {
+        let (linked, unlinked) = (70_001, 70_002);
+        let storage = fight();
+        hit(&storage, CLERIC, BOSS, CLERIC_HIT, 2_000);
+        storage.append_summon(CLERIC, linked);
+        storage.append_heal(linked, CLERIC_HEAL, 30, true, 3_000);
+        // Never linked to its owner: its damage is folded into the only Cleric.
+        storage.note_summon_spawn(unlinked);
+        hit(&storage, unlinked, BOSS, CLERIC_HIT, 3_000);
+        storage.append_heal(unlinked, CLERIC_HEAL, 4, true, 4_000);
+        let state = state(&storage, "lastHitByMe");
+        assert_eq!(heals(&state), vec![(GLADIATOR, 0), (CLERIC, 34)]);
+        assert_eq!(row(&state, CLERIC).damage, 1_000.0);
+    }
+
+    #[test]
+    fn passers_by_who_heal_get_no_row() {
+        let (stranger, unnamed) = (3_001, 3_002);
+        let storage = fight();
+        storage.append_nickname_authoritative(stranger, "Passerby");
+        storage.append_heal(stranger, POTION, 50, false, 2_000);
+        assert_eq!(heals(&state(&storage, "lastHitByMe")), vec![(GLADIATOR, 0)]);
+
+        storage.set_party_roster(
+            vec![
+                ("Naicha".into(), member(1, JobClass::Gladiator, 90_000)),
+                ("Faffy".into(), member(2, JobClass::Cleric, 80_000)),
+            ],
+            true,
+        );
+        storage.hide_party_placeholders();
+        for healer in [stranger, unnamed, CLERIC] {
+            storage.append_heal(healer, CLERIC_HEAL, 10, false, 2_000);
+        }
+        let state = state(&storage, "lastHitByMe");
+        let ids: Vec<_> = state.players.iter().map(|p| p.id).collect();
+        assert_eq!(ids, vec![GLADIATOR, CLERIC, unnamed]);
+        assert_eq!(row(&state, CLERIC).combat_power, 80_000);
+    }
+
+    #[test]
+    fn a_healer_near_your_open_world_mob_gets_no_row() {
+        const OPEN_WORLD_MAP: i32 = 1;
+        let storage = fight();
+        storage.note_map_load(OPEN_WORLD_MAP);
+        assert_eq!(storage.current_dungeon_id(), 0);
+        storage.append_heal(CLERIC, CLERIC_HEAL, 10, false, 2_000);
+        assert_eq!(heals(&state(&storage, "lastHitByMe")), vec![(GLADIATOR, 0)]);
+        hit(&storage, CLERIC, BOSS, CLERIC_HIT, 3_000);
+        assert_eq!(heals(&state(&storage, "lastHitByMe"))[1], (CLERIC, 10));
+    }
+
+    #[test]
+    fn a_healer_without_damage_can_be_focused() {
+        let storage = fight();
+        storage.append_heal(CLERIC, CLERIC_HEAL, 10, false, 2_000);
+        let mut meter = meter(&storage, "lastHitByMe");
+        assert_eq!(meter.state(Default::default()).skills_of, Some(GLADIATOR));
+        meter.focus = Some(CLERIC);
+        assert_eq!(meter.state(Default::default()).skills_of, Some(CLERIC));
+    }
+
+    #[test]
     fn a_row_counts_its_deaths_in_this_fight_only() {
-        use std::sync::Arc;
-
-        use a2tools::clock::set_override;
-        use a2tools::combat::data_storage::DataStorage;
-        use a2tools::combat::dps_calculator::DpsCalculator;
-        use a2tools::combat::ping_tracker::PingTracker;
-        use a2tools::entity::damage_packet::ParsedDamagePacket;
-        use a2tools::i18n::lookup::{NpcLookup, SkillLookup};
-
-        let hit = |actor, at| {
-            let mut p = ParsedDamagePacket::new();
-            p.set_actor_id(actor);
-            p.set_target_id(50_000);
-            p.set_skill_code(11010000);
-            p.set_damage(500);
-            p.set_timestamp(at);
-            p
-        };
         let storage = Arc::new(DataStorage::new());
-        storage.append_nickname(2259, "Naicha");
-        storage.append_nickname(2260, "Faffy");
-        storage.append_damage(hit(2259, 1_000));
-        storage.append_damage(hit(2260, 9_000));
+        storage.append_nickname_authoritative(GLADIATOR, "Naicha");
+        storage.append_nickname_authoritative(CLERIC, "Faffy");
+        hit(&storage, GLADIATOR, BOSS, GLADIATOR_HIT, 1_000);
+        hit(&storage, CLERIC, BOSS, GLADIATOR_HIT, 9_000);
         for (at, id, hp) in [
             (2_000, 2259, 5_000),
             (2_000, 2260, 5_000),
@@ -352,16 +699,8 @@ mod tests {
             storage.note_hp(id, hp);
         }
         set_override(None);
-        let ping = Arc::new(PingTracker::new());
-        let mut calc = DpsCalculator::new(
-            storage.clone(),
-            Arc::new(SkillLookup::new()),
-            Arc::new(NpcLookup::new()),
-            ping.clone(),
-        );
-        storage.set_local_player_id(Some(2259));
-        calc.set_target_selection_mode("lastHitByMe");
-        let state = super::Meter::new(calc, storage, ping).state(Default::default());
+        storage.set_local_player_id(Some(GLADIATOR.into()));
+        let state = state(&storage, "lastHitByMe");
         let deaths: Vec<_> = state.players.iter().map(|p| (p.id, p.deaths)).collect();
         // Naicha: down at 4s and again within 5s of the last hit (a wipe); Faffy's is long after.
         assert_eq!(deaths, vec![(2259, 2), (2260, 0)]);

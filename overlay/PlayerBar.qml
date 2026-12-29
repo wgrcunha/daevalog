@@ -1,6 +1,6 @@
 import QtQuick
 
-// One meter row: a class-coloured bar behind rank, name, DPS, share, crit (or healing, HPS, share; or DPS, HPS, share, crit).
+// One meter row: a class-coloured bar behind rank, name, DPS, share, crit (or HPS, effective HPS, share, overheal; or DPS, HPS, share, crit).
 Item {
     id: row
 
@@ -95,7 +95,7 @@ Item {
         }
         Text {
             visible: row.metric !== "dps"
-            text: row.player ? Theme.compact(row.healing ? row.player.heal : row.twoRates ? row.player.dps : row.player.damage) : ""
+            text: row.player ? Theme.compact(row.healing ? row.player.hps : row.twoRates ? row.player.dps : row.player.damage) : ""
             color: Theme.text
             font.pixelSize: Theme.fontNormal
             font.family: Theme.fontFamily
@@ -106,8 +106,9 @@ Item {
         Text {
             visible: row.metric !== "damage"
             text: !row.player ? ""
-                : row.twoRates && !row.player.hps ? "–"
-                : Theme.compact(row.healing || row.twoRates ? row.player.hps : row.player.dps)
+                : row.healing ? (row.player.effectiveHps == null ? "–" : Theme.compact(row.player.effectiveHps))
+                : row.twoRates ? (row.player.hps ? Theme.compact(row.player.hps) : "–")
+                : Theme.compact(row.player.dps)
             color: Theme.text
             font.pixelSize: row.metric === "dps" ? Theme.fontNormal : Theme.fontSmall
             font.family: Theme.fontFamily
@@ -125,8 +126,10 @@ Item {
             width: Theme.colShare
         }
         Text {
-            visible: !row.healing
-            text: row.player && row.player.critRate > 0 ? Theme.percent(row.player.critRate, 0) : "–"
+            readonly property var rate: !row.player ? null
+                : row.healing ? row.player.overhealRate
+                : row.player.critRate > 0 ? row.player.critRate : null
+            text: rate == null ? "–" : Theme.percent(rate, 0)
             color: Theme.text
             font.pixelSize: Theme.fontSmall
             font.family: Theme.fontFamily

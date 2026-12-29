@@ -14,7 +14,7 @@ Npcap for you, or install Npcap yourself and extract the portable ZIP. See the
 
 **Widgets**
 
-- **DPS meter:** your party ranked by damage, with DPS, share and crit rate, or by healing, with HPS and share. It can also show DPS and HPS side by side.
+- **DPS meter:** your party ranked by damage, with DPS, share and crit rate, or by healing, with HPS, share and an estimate of the overheal. It can also show DPS and HPS side by side.
 - **Skills:** damage, DPS, hits, crit and back-attack rate per skill, for you or any player.
 - **Boss HP:** HP bar, damage dealt, fight timer and estimated time to kill.
 - **Ping:** latency to the game server.
@@ -89,6 +89,8 @@ Start the game. The widgets appear while the game window is focused.
 - **Customize** (tray menu or Ctrl+`): drag widgets to move them. They snap to a grid, and pink guides show when a widget lines up with the screen centre or another widget. Hold Shift to place freely. Esc or Done to finish.
   It also has settings: which widgets to show, which monitor, which target to track, damage, DPS, HPS or DPS + HPS in the meter, shortcuts, size and opacity.
   HPS is raw healing (overheal counts) between the fight's first and last hit, over the same time as DPS.
+  Eff. HPS and OH % are estimates, not yet checked against a real fight. The game only sends a heal's raw amount, so the meter follows each player's HP and works out how much of the heal had room ([how it works](docs/overheal.md)).
+  That takes the target's max HP, which the game sends for your party members but not for you, so heals on you aren't in the estimate. The line under the list says how much of the healing it covers, and a dash means none of that player's.
   Someone who heals without dealing damage shows if they're in your party, or if you're in an instance or on a boss.
   Click a player in the meter to see their skills.
 - **Layouts:** three slots in Customize. Save stores where the widgets are and which are shown; Layout 1–3 puts them back, and the one on screen is highlighted. Reset layout goes back to the default, which fits any 16:9 or 21:9 screen.
@@ -172,8 +174,9 @@ journalctl --user -u aion2-meterd -f
 ```
 
 **Reporting a bug:** open an issue with that log.
-For tricky cases you can record your traffic with `aion2-meterd --record ~/aion2.pcap`.
-That file contains your IP address and the names of players around you, so only share it if you're fine with that.
+For tricky cases you can record the game's traffic with `aion2-meterd --record ~/aion2.pcap`; start it once you're in the game.
+From a source checkout, `scripts/record-fight.sh` does the same next to the running meter and saves to `~/.local/share/aion2-captures`.
+Only you can read the file. It contains your IP address, chat and the names of players around you, so only share it if you're fine with that.
 
 ## How it works
 

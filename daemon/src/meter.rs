@@ -11,9 +11,11 @@ use a2tools::combat::ping_tracker::PingTracker;
 use a2tools::entity::dps_data::DpsData;
 use a2tools::entity::job_class::JobClass;
 use a2tools::entity::summon_resolver;
+use parking_lot::Mutex;
 use serde::Serialize;
 
 use crate::dispatch::CaptureStatus;
+use crate::overheal::{Estimate, Overheal};
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -32,6 +34,12 @@ pub struct PlayerRow {
     pub hps: f64,
     /// Percent of the healing of everyone listed.
     pub heal_share: f64,
+    /// Estimated share of the healing that was overheal (0 to 1), from the heals whose target's max HP is known; None without any.
+    pub overheal_rate: Option<f64>,
+    /// HPS without that share.
+    pub effective_hps: Option<f64>,
+    /// How much of `heal` the estimate is based on, 0 to 1.
+    pub overheal_coverage: f64,
     pub crit_rate: f64,
     pub is_local: bool,
     /// From the party roster; 0 for players outside your party.
@@ -92,6 +100,7 @@ pub struct OverlayState {
 #[derive(Debug, Clone, Default)]
 struct Healing {
     amount: i64,
+    estimate: Estimate,
     /// From the healing skills; None when only class-less ones (potions) healed.
     job: Option<JobClass>,
 }
@@ -100,6 +109,7 @@ pub struct Meter {
     pub calc: DpsCalculator,
     storage: Arc<DataStorage>,
     ping: Arc<PingTracker>,
+    overheal: Arc<Mutex<Overheal>>,
     pub focus: Option<i32>,
     details_gen: i64,
     details_focus: Option<i32>,
@@ -112,11 +122,17 @@ pub struct Meter {
 }
 
 impl Meter {
-    pub fn new(calc: DpsCalculator, storage: Arc<DataStorage>, ping: Arc<PingTracker>) -> Self {
+    pub fn new(
+        calc: DpsCalculator,
+        storage: Arc<DataStorage>,
+        ping: Arc<PingTracker>,
+        overheal: Arc<Mutex<Overheal>>,
+    ) -> Self {
         Self {
             calc,
             storage,
             ping,
+            overheal,
             focus: None,
             details_gen: -1,
             details_focus: None,
@@ -190,6 +206,9 @@ impl Meter {
                 heal: 0,
                 hps: 0.0,
                 heal_share: 0.0,
+                overheal_rate: None,
+                effective_hps: None,
+                overheal_coverage: 0.0,
                 crit_rate: self.crit_by_actor.get(&id).copied().unwrap_or(0.0),
                 is_local: Some(id) == local,
                 combat_power: combat_power(id, p.combat_power),
@@ -239,11 +258,13 @@ impl Meter {
         combat_power: impl Fn(i32, i64) -> i64,
     ) {
         let party = self.storage.get_party_members();
+        let mut estimates: HashMap<i32, Estimate> = HashMap::new();
         for (&healer, healing) in &self.heals {
             let name = self.storage.get_nickname(healer).unwrap_or_default();
             let same = |p: &&mut PlayerRow| p.id == healer || (!name.is_empty() && p.name == name);
             if let Some(row) = players.iter_mut().find(same) {
                 row.heal += healing.amount;
+                estimates.entry(row.id).or_default().add(healing.estimate);
                 if let Some(job) = healing.job.filter(|_| row.job_key.is_empty()) {
                     let (key, name) = job_names(job.class_name());
                     (row.job_key, row.job) = (key.to_string(), name.to_string());
@@ -259,6 +280,7 @@ impl Meter {
                 continue;
             }
             let id = mine.unwrap_or(healer);
+            estimates.entry(id).or_default().add(healing.estimate);
             let job = healing.job.or(member.and_then(|m| m.job));
             let (job_key, job) = job_names(job.map_or("", |j| j.class_name()));
             players.push(PlayerRow {
@@ -276,6 +298,9 @@ impl Meter {
                 heal: healing.amount,
                 hps: 0.0,
                 heal_share: 0.0,
+                overheal_rate: None,
+                effective_hps: None,
+                overheal_coverage: 0.0,
                 crit_rate: 0.0,
                 is_local: mine.is_some(),
                 combat_power: combat_power(id, member.map_or(0, |m| m.combat_power)),
@@ -286,6 +311,10 @@ impl Meter {
         for p in players.iter_mut().filter(|p| p.heal > 0) {
             p.hps = p.heal as f64 / seconds;
             p.heal_share = p.heal as f64 / total as f64 * 100.0;
+            let estimate = estimates.get(&p.id).copied().unwrap_or_default();
+            p.overheal_rate = estimate.rate();
+            p.effective_hps = p.overheal_rate.map(|rate| p.hps * (1.0 - rate));
+            p.overheal_coverage = estimate.covered as f64 / p.heal as f64;
         }
     }
 
@@ -302,7 +331,18 @@ impl Meter {
             return heals;
         }
         let mut row_ids: HashMap<i32, i32> = HashMap::new();
-        for (actor, skills) in self.storage.get_heal_snapshot() {
+        let snapshot = self.storage.get_heal_snapshot();
+        // After the snapshot: the tracker sees a heal before A2Tools stores it.
+        let mut overheal = self.overheal.lock();
+        let ticks = snapshot
+            .values()
+            .flat_map(|s| s.values())
+            .flat_map(|s| &s.ticks);
+        if let Some(oldest) = ticks.map(|t| t.0).min() {
+            overheal.forget_before(oldest);
+        }
+        for (actor, skills) in snapshot {
+            let mut estimate = overheal.estimate(actor, skills.values(), &windows);
             let owner = summon_resolver::resolve(actor, summons);
             for ((code, _), skill) in skills {
                 // A heal has no target, so each tick is checked once against all the windows.
@@ -320,6 +360,7 @@ impl Meter {
                     .or_insert_with(|| self.row_id(owner, dps, targets));
                 let healing = heals.entry(id).or_default();
                 healing.amount += amount;
+                healing.estimate.add(std::mem::take(&mut estimate));
                 healing.job = healing.job.or(JobClass::convert_from_skill(code));
             }
         }
@@ -523,7 +564,7 @@ mod tests {
             ping.clone(),
         );
         calc.set_target_selection_mode(mode);
-        Meter::new(calc, storage.clone(), ping)
+        Meter::new(calc, storage.clone(), ping, Default::default())
     }
 
     fn state(storage: &Arc<DataStorage>, mode: &str) -> OverlayState {
@@ -631,6 +672,40 @@ mod tests {
         let state = state(&storage, "lastHitByMe");
         assert_eq!(heals(&state), vec![(GLADIATOR, 0), (CLERIC, 34)]);
         assert_eq!(row(&state, CLERIC).damage, 1_000.0);
+    }
+
+    #[test]
+    fn a_healers_overheal_comes_from_the_covered_heals_only() {
+        let hex = |s: &str| -> Vec<u8> {
+            s.split(' ')
+                .map(|b| u8::from_str_radix(b, 16).unwrap())
+                .collect()
+        };
+        let storage = fight();
+        let mut meter = meter(&storage, "lastHitByMe");
+        let see = |frame: &str, at| meter.overheal.lock().frame(&hex(frame), at, &storage);
+        // 88 before the Gladiator's max HP is known, then 400 on 900 of 1,000 HP.
+        see("00 05 38 d3 11 09 d4 11 00 00 97 0a 66 58", 1_500);
+        see("00 1b 92 d3 11 84 07 e8 07", 1_900);
+        see("00 05 38 d3 11 09 d4 11 00 00 97 0a 66 90 03", 2_000);
+        storage.append_heal(CLERIC, CLERIC_HEAL, 88, false, 1_500);
+        storage.append_heal(CLERIC, CLERIC_HEAL, 400, false, 2_001);
+        let state = meter.state(Default::default());
+        let cleric = row(&state, CLERIC);
+        assert_eq!((cleric.heal, cleric.hps), (488, 48.8));
+        assert_eq!(cleric.overheal_rate, Some(0.75));
+        assert!((cleric.effective_hps.unwrap() - 12.2).abs() < 1e-9);
+        assert_eq!(cleric.overheal_coverage, 400.0 / 488.0);
+    }
+
+    #[test]
+    fn without_an_estimate_there_is_no_overheal_rate() {
+        let storage = fight();
+        storage.append_heal(CLERIC, CLERIC_HEAL, 400, false, 2_000);
+        let state = state(&storage, "lastHitByMe");
+        let cleric = row(&state, CLERIC);
+        assert_eq!((cleric.overheal_rate, cleric.effective_hps), (None, None));
+        assert_eq!((cleric.hps, cleric.overheal_coverage), (40.0, 0.0));
     }
 
     #[test]

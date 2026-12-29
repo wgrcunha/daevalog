@@ -33,8 +33,11 @@ def write_capture(path):
             record = bytes.fromhex("b1ea013600f30a40c0f4007a038000010b199b5f01000000ac52a40d021818")
             data = game_frame((0x04, 0x38), record)
             data += game_frame((0x00, 0x36), bytes(8))
+            if i == 7:
+                # 1395 at 9,400 of 10,000 HP.
+                data += game_frame((0x1B, 0x92), bytes.fromhex("f30ab849904e"))
             if i == 8:
-                # 1395 heals themselves for 1000.
+                # 1395 heals themselves for 1000: 400 of it is overheal.
                 heal = bytes.fromhex("f30a01f30a00") + struct.pack("<I", 17_120_000 * 100) + bytes.fromhex("e807")
                 data += game_frame((0x05, 0x38), heal)
             if i == 13:
@@ -163,9 +166,10 @@ def main():
             assert sum(s["damage"] for s in final["skills"]) == 27200, final
             healers = [(p["id"], p["heal"], p["healShare"]) for p in final["players"]]
             assert healers == [(1395, 1000, 100)], final
+            assert (final["players"][0]["overhealRate"], final["players"][0]["overhealCoverage"]) == (0.4, 1), final
             if options.snapshot:
                 options.snapshot.write_text(json.dumps(final, sort_keys=True, indent=2), encoding="utf-8")
-            print("PASS: real pcap replay, signature lock, exact 27,200 damage, healing, pet frames and clean EOF")
+            print("PASS: real pcap replay, signature lock, exact 27,200 damage, healing, overheal, pet frames and clean EOF")
         finally:
             daemon.close()
 

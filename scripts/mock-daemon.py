@@ -25,6 +25,8 @@ PLAYERS = [
 ]
 # Healing per second; Marchutan only heals.
 HPS = {101: 600, 105: 9_000, 106: 21_000, 107: 26_000}
+# Overheal rate and the share of the healing it covers; 101 has no estimate.
+OVERHEAL = {105: (0.12, 0.9), 106: (0.31, 0.75), 107: (0.44, 0.8)}
 SKILLS = ["Flame Bolt", "Ice Chain", "Blaze", "Wind Spear", "Inferno", "Frost Nova", "Summon Fire Spirit", "Erosion", "Delayed Blast", "Arcane Thunderbolt"]
 LOCAL = 101
 clients = []
@@ -72,8 +74,11 @@ def state():
         hps = HPS.get(pid, 0) * (1 + 0.08 * math.sin(t / 2 + pid))
         heal = int(hps * max(t, 1))
         total_heal += heal
+        overheal, coverage = OVERHEAL.get(pid, (None, 0))
         players.append({"id": pid, "name": name, "job": job, "jobKey": key, "dps": dps, "damage": dmg,
                         "share": 0, "heal": heal, "hps": hps, "healShare": 0,
+                        "overhealRate": overheal, "overhealCoverage": coverage,
+                        "effectiveHps": None if overheal is None else hps * (1 - overheal),
                         "critRate": 0.35 + 0.1 * math.sin(pid) if mult else 0, "isLocal": pid == LOCAL,
                         "combatPower": 78_000 + pid * 10})
     for p in players:

@@ -21,6 +21,8 @@ Item {
     // The enemy players around you (daemon/src/pvp.rs): [{ id, name, job, jobKey, combatPower, hp, maxHp, targeted, hittingYou, fought }].
     property var pvp: []
     // Your Light of Protection is off (daemon/src/buffs.rs).
+    // Party frames (daemon/src/party.rs), you included; empty when alone.
+    property var party: []
     property bool protectionMissing: false
     // It's known to be on.
     property bool protectionOn: false
@@ -146,6 +148,9 @@ Item {
         case "pvp":
             client.pvp = msg.enemies;
             break;
+        case "party":
+            client.party = msg.members;
+            break;
         case "protection":
             client.protectionMissing = msg.missing;
             client.protectionOn = msg.on;
@@ -176,6 +181,7 @@ Item {
         onConnectedChanged: {
             if (connected) return;
             client.state = null;
+            client.party = [];
             client.protectionMissing = false;
             client.protectionOn = false;
         }

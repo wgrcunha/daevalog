@@ -342,6 +342,11 @@ impl Pvp {
         changed
     }
 
+    /// The class a player in sight spawned with.
+    pub fn class_of(&self, id: i32) -> Option<JobClass> {
+        self.spawned.get(&id)?.class
+    }
+
     pub fn message(&self) -> Message<'_> {
         Message {
             kind: "pvp",

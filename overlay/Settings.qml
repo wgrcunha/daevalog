@@ -67,9 +67,10 @@ Item {
         const w = widgets[id];
         return w && w.x !== undefined ? { x: w.x, y: w.y } : null;
     }
+    readonly property var offByDefault: ["partyFrames"]
     function widgetVisible(id) {
         const w = widgets[id];
-        return !w || w.visible !== false;
+        return w && w.visible !== undefined ? w.visible : !offByDefault.includes(id);
     }
 
     // `widgets` is replaced, never mutated, so bindings see the change.
@@ -92,7 +93,8 @@ Item {
     function resetLayout() {
         const all = {};
         for (const id in adapter.widgets) {
-            if (adapter.widgets[id].visible === false) all[id] = { visible: false };
+            const visible = adapter.widgets[id].visible;
+            if (visible !== undefined) all[id] = { visible: visible };
         }
         adapter.widgets = all;
     }

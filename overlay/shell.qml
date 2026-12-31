@@ -227,6 +227,16 @@ ShellRoot {
         wanted: root.showWidgets && active
     }
 
+    PartyFrames {
+        id: partyFramesWidget
+        widgetId: "partyFrames"
+        client: client
+        settings: settings
+        screen: root.gameScreen
+        editMode: root.editMode
+        wanted: root.showWidgets && active
+    }
+
     EditorLayer {
         id: editor
         settings: settings
@@ -234,7 +244,7 @@ ShellRoot {
         screen: root.gameScreen
         active: root.editMode
         // History isn't laid out: it opens on demand, centred.
-        widgets: [meterWidget, skillsWidget, bossWidget, statusWidget, petFarmWidget, kinaWidget, pvpWidget, cubeAlertWidget, eventAlertWidget, protectionAlertWidget]
+        widgets: [meterWidget, skillsWidget, bossWidget, statusWidget, petFarmWidget, kinaWidget, pvpWidget, cubeAlertWidget, eventAlertWidget, protectionAlertWidget, partyFramesWidget]
         onDone: root.editMode = false
     }
 

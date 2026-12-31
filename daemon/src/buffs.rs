@@ -1,4 +1,4 @@
-//! Tracks what players have on, to tell when your Light of Protection is off (docs/buffs.md).
+//! Tracks what players have on and their HP, for the party frames and the Light of Protection alert (docs/buffs.md).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -18,7 +18,7 @@ const LAPSED_MS: i64 = 2_000;
 const CLOCK_SAMPLES: usize = 32;
 /// Players can get ids under 100.
 const ENTITY_IDS: std::ops::RangeInclusive<i32> = 1..=9_999_999;
-const MAX_PLAYER_HP: u32 = 50_000_000;
+const MAX_PLAYER_HP: i64 = 50_000_000;
 
 const PLAYER_SPAWN: [u8; 2] = [0x45, 0x36];
 const SELF_RECORD: [u8; 2] = [0x33, 0x36];
@@ -26,6 +26,12 @@ const OWN_STATS: [u8; 2] = [0x4A, 0x36];
 const MAP_LOAD: [u8; 2] = [0x21, 0x36];
 const LEFT_OR_DIED: [u8; 2] = [0x42, 0x36];
 const HIT: [u8; 2] = [0x04, 0x38];
+const PARTY_HP: [u8; 2] = [0x1B, 0x92];
+const PARTY_MEMBER_LEFT: [u8; 2] = [0x1F, 0x92];
+/// An open-world party ended, or a dungeon or raid one.
+const PARTY_ENDED: [[u8; 2]; 2] = [[0x13, 0x92], [0x1D, 0x97]];
+
+pub const LIGHT_OF_PROTECTION: u32 = 174_100_001;
 
 /// Light of Protection: six specializations, each as the caster's toggle (..01) and the aura it gives (..11).
 pub fn is_light_of_protection(abnormal: u32) -> bool {
@@ -44,18 +50,32 @@ fn is_aura(abnormal: u32, first: u32) -> bool {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-struct Buff {
-    abnormal: u32,
+pub struct Buff {
+    pub abnormal: u32,
+    pub caster: i32,
     /// On the server's clock; None when it never ends.
-    end_ms: Option<i64>,
+    pub end_ms: Option<i64>,
+}
+
+impl Buff {
+    pub fn protects(&self) -> bool {
+        is_light_of_protection(self.abnormal) || is_undefeated_mantra(self.abnormal)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hp {
+    pub now: i64,
+    /// Only a party record says it.
+    pub max: Option<i64>,
 }
 
 #[derive(Debug, Default)]
-struct Entity {
-    buffs: HashMap<i32, Buff>,
+pub struct Entity {
+    pub buffs: HashMap<i32, Buff>,
     /// The game has said whether Light of Protection is on.
-    settled: bool,
-    dead: bool,
+    pub settled: bool,
+    pub dead: bool,
     /// Spawned as a player, so kept when they die.
     player: bool,
     /// Since when it has been settled as off.
@@ -65,9 +85,7 @@ struct Entity {
 impl Entity {
     // shortcut: whether the Mantra takes Light of Protection off isn't known, so it counts too.
     fn protected(&self) -> bool {
-        self.buffs
-            .values()
-            .any(|b| is_light_of_protection(b.abnormal) || is_undefeated_mantra(b.abnormal))
+        self.buffs.values().any(Buff::protects)
     }
 
     fn set(&mut self, a: &Applied) {
@@ -76,6 +94,7 @@ impl Entity {
             a.instance,
             Buff {
                 abnormal: a.abnormal,
+                caster: a.caster,
                 end_ms: a.end_ms,
             },
         );
@@ -99,6 +118,17 @@ impl Entity {
 #[derive(Default)]
 pub struct Buffs {
     entities: HashMap<i32, Entity>,
+    hps: HashMap<i32, Hp>,
+    /// The highest HP seen on you: the game never says your max.
+    own_max_hp: i64,
+    own_name: Option<String>,
+    /// Who the game has sent party HP for, never you.
+    party: HashSet<i32>,
+    /// The game said the party ended; A2Tools keeps its roster.
+    party_over: bool,
+    /// Everyone in sight was sent again, so anyone we don't have is out of it.
+    seen_map_load: bool,
+    left: HashSet<i32>,
     me: Option<i32>,
     /// Who A2Tools said you are at the last `update`; it hears of a new id after we do.
     told_me: Option<i32>,
@@ -166,6 +196,10 @@ impl Buffs {
                     ..Entity::default()
                 };
                 self.entities.insert(id, spawned);
+                self.left.remove(&id);
+                if self.me != Some(id) && !self.party.contains(&id) {
+                    self.hps.remove(&id);
+                }
                 if let Some(record) = abnormal::parse(packet) {
                     self.apply(record, now);
                 }
@@ -174,6 +208,10 @@ impl Buffs {
             MAP_LOAD => {
                 let me = self.me;
                 self.entities.retain(|&id, _| Some(id) == me);
+                self.hps.retain(|&id, _| Some(id) == me);
+                self.party.clear();
+                self.left.clear();
+                self.seen_map_load = true;
                 for own in self.entities.values_mut() {
                     own.missing_since = None;
                     own.update_missing(now);
@@ -181,6 +219,12 @@ impl Buffs {
             }
             LEFT_OR_DIED => self.left_or_died(&mut body),
             HIT => self.hit(&mut body),
+            PARTY_HP => self.party_hp(&mut body, now),
+            PARTY_MEMBER_LEFT => self.party.clear(),
+            op if PARTY_ENDED.contains(&op) => {
+                self.party.clear();
+                self.party_over = true;
+            }
             _ => {}
         }
         for (id, hp) in hp_records(packet) {
@@ -234,13 +278,18 @@ impl Buffs {
         };
         match flag {
             1 | 3 => match self.entities.get_mut(&id) {
-                Some(e) if e.player || self.me == Some(id) => e.die(),
+                Some(e) if e.player || self.me == Some(id) || self.party.contains(&id) => e.die(),
                 _ => {
                     self.entities.remove(&id);
                 }
             },
             7 => {
                 self.entities.remove(&id);
+                if self.party.contains(&id) {
+                    self.left.insert(id);
+                } else {
+                    self.hps.remove(&id);
+                }
             }
             _ => {}
         }
@@ -262,7 +311,38 @@ impl Buffs {
         }
     }
 
-    fn hp(&mut self, id: i32, hp: u32, now: i64) {
+    /// `1b 92  id varint, HP varint, max HP varint`
+    fn party_hp(&mut self, body: &mut Reader, now: i64) {
+        let (Some(id), Some(hp), Some(max)) = (body.id(), body.varint(), body.varint()) else {
+            return;
+        };
+        let (hp, max) = (i64::from(hp), i64::from(max));
+        if !(1..=MAX_PLAYER_HP).contains(&max) || !(0..=max).contains(&hp) || self.me == Some(id) {
+            return;
+        }
+        self.party.insert(id);
+        self.party_over = false;
+        self.hps.insert(
+            id,
+            Hp {
+                now: hp,
+                max: Some(max),
+            },
+        );
+        self.hp(id, hp, now);
+    }
+
+    fn hp(&mut self, id: i32, hp: i64, now: i64) {
+        if self.me == Some(id) {
+            self.own_max_hp = self.own_max_hp.max(hp);
+        }
+        if let Some(known) = self.hps.get_mut(&id) {
+            // Above the last stated max, it was raised to what we don't know.
+            known.max = known.max.filter(|&max| hp <= max);
+            known.now = hp;
+        } else if self.me == Some(id) || self.entities.get(&id).is_some_and(|e| e.player) {
+            self.hps.insert(id, Hp { now: hp, max: None });
+        }
         let Some(e) = self.entities.get_mut(&id) else {
             return;
         };
@@ -276,9 +356,7 @@ impl Buffs {
 
     /// Buffs whose timer ran out with no record of it. If it was the last Light of Protection, we lost track of it.
     fn drop_lapsed(&mut self, now: i64) {
-        let Some(&gap) = self.clock_gaps.iter().min() else {
-            return;
-        };
+        let Some(gap) = self.clock_gap() else { return };
         for e in self.entities.values_mut() {
             let was_protected = e.protected();
             e.buffs
@@ -298,6 +376,45 @@ impl Buffs {
         };
     }
 
+    fn clock_gap(&self) -> Option<i64> {
+        self.clock_gaps.iter().min().copied()
+    }
+
+    /// When a buff ends on our clock; None when it doesn't or we can't tell.
+    pub fn ends(&self, buff: &Buff) -> Option<i64> {
+        Some(buff.end_ms? + self.clock_gap()?)
+    }
+
+    pub fn me(&self) -> Option<i32> {
+        self.me
+    }
+
+    pub fn party(&self) -> &HashSet<i32> {
+        &self.party
+    }
+
+    pub fn party_over(&self) -> bool {
+        self.party_over
+    }
+
+    pub fn entity(&self, id: i32) -> Option<&Entity> {
+        self.entities.get(&id)
+    }
+
+    pub fn hp_of(&self, id: i32) -> Option<Hp> {
+        self.hps.get(&id).copied()
+    }
+
+    pub fn own_max_hp(&self) -> i64 {
+        self.own_max_hp
+    }
+
+    /// None stands for someone whose id the game hasn't given.
+    pub fn is_away(&self, id: Option<i32>) -> bool {
+        id.is_some_and(|id| self.left.contains(&id))
+            || (self.seen_map_load && id.is_none_or(|id| !self.entities.contains_key(&id)))
+    }
+
     /// Takes who you are and where; true when the message changed.
     pub fn update(&mut self, storage: &DataStorage, now: i64) -> bool {
         let told_me = storage.local_player_id().map(|id| id as i32);
@@ -305,6 +422,14 @@ impl Buffs {
             self.me = told_me.or(self.me);
         }
         self.told_me = told_me;
+        if let Some(name) = storage.local_character_name()
+            && self.own_name.as_ref() != Some(&name)
+        {
+            // Another character's max; a first name is the one already playing.
+            if self.own_name.replace(name).is_some() {
+                self.own_max_hp = 0;
+            }
+        }
         self.drop_lapsed(now);
         let is_monster = |id: &i32| storage.is_mob(*id) || storage.is_damage_target(*id);
         if self.traded_hits.drain().any(|id| is_monster(&id)) {
@@ -348,7 +473,7 @@ impl Reader<'_> {
 }
 
 /// Every `8d  id varint, 02 01 00, HP u32, 00 00 00 00` in a frame: anyone's HP, yours included.
-fn hp_records(packet: &[u8]) -> Vec<(i32, u32)> {
+fn hp_records(packet: &[u8]) -> Vec<(i32, i64)> {
     let mut out = Vec::new();
     let mut at = 0;
     while let Some(found) = packet[at..].iter().position(|&b| b == 0x8D) {
@@ -358,7 +483,7 @@ fn hp_records(packet: &[u8]) -> Vec<(i32, u32)> {
         if let Some(&[0x02, 0x01, 0x00, a, b, c, d, 0x00, 0x00, 0x00, 0x00]) =
             packet.get(r.at..r.at + 11)
         {
-            let hp = u32::from_le_bytes([a, b, c, d]);
+            let hp = u32::from_le_bytes([a, b, c, d]).into();
             if hp <= MAX_PLAYER_HP {
                 out.push((id, hp));
             }
@@ -474,6 +599,19 @@ pub mod test_frames {
         b.extend(hp.to_le_bytes());
         b.extend([0; 4]);
         frame([0x00, 0x36], &b)
+    }
+
+    pub fn party_hp(id: i32, hp: u32, max: u32) -> Vec<u8> {
+        let body = [varint(id as u32), varint(hp), varint(max)].concat();
+        frame(PARTY_HP, &body)
+    }
+
+    pub fn spawned(id: i32, abnormals: &[u32]) -> Vec<u8> {
+        listed(PLAYER_SPAWN, id, abnormals)
+    }
+
+    pub fn party_ended() -> Vec<u8> {
+        frame(PARTY_ENDED[0], &[0, 0])
     }
 
     pub fn hit(target: i32, actor: i32) -> Vec<u8> {

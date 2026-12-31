@@ -7,8 +7,8 @@
   included, from the fight's first hit to its last. DPS + HPS shows both rates side
   by side, ranked by damage
 - Light of Protection alert (Linux): while you play a Cleric, a banner says when your
-  Light of Protection is off, anywhere in an instance and during fights elsewhere. On by
-  default, with an optional chime; both are on the Notifications page
+  Light of Protection is off, anywhere in a dungeon or raid and during fights elsewhere.
+  On by default, with an optional chime; both are on the Notifications page
 - Healers who dealt no damage now show in the live meter, the history and Analytics
 - Windows: Daevalog runs on Windows 10/11 x64, looking and working as on Linux:
   the widgets over the game (meter, skills, boss HP, ping, history, pet souls,

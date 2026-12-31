@@ -1,13 +1,11 @@
-// Checks the Light of Protection alert (overlay/ProtectionAlert.qml): closing
-// it lasts until the buff has been back, and the chime is off unless asked for.
-// node scripts/test-protection-alert.js
+// Checks overlay/ProtectionAlert.qml: closing it, its chime and its test.
 const fs = require("fs");
 const src = fs.readFileSync(__dirname + "/../overlay/ProtectionAlert.qml", "utf8");
 const fn = (name) => src.match(new RegExp(`    function ${name}\\([^]*?\\n    }\\n`))[0];
 const line = (start) => src.match(new RegExp(`${start}(.*)`))[1];
 const played = [];
 const alert = {
-    missing: false, dismissed: false, testing: false,
+    missing: false, buffOn: false, dismissed: false, testing: false,
     settings: { notifyProtection: true, protectionSound: false },
     testTimer: { restart() {} },
     Quickshell: { execDetached: (cmd) => played.push(cmd), shellDir: "/x" },
@@ -18,7 +16,7 @@ const run = new Function("alert", `with (alert) {
     return {
         test, close, isDue,
         isActive: () => { const due = isDue(); return ${line("readonly property bool active: ")}; },
-        missingChanged: () => { ${line("onMissingChanged: ")} },
+        buffOnChanged: () => { ${line("onBuffOnChanged: ")} },
         dueChanged: () => { const due = isDue(); ${line("onDueChanged: ")} },
     };
 }`)(alert);
@@ -29,10 +27,11 @@ const eq = (got, want, what) => {
     }
 };
 // What the bindings do when the daemon speaks.
-const say = (missing) => {
+const say = (missing, on = false) => {
     const before = run.isDue();
     alert.missing = missing;
-    run.missingChanged();
+    alert.buffOn = on;
+    run.buffOnChanged();
     if (run.isDue() !== before) run.dueChanged();
 };
 
@@ -43,6 +42,9 @@ eq(played.length, 0, "silent by default");
 run.close();
 eq(run.isActive(), false, "closed");
 say(false);
+say(true);
+eq(run.isActive(), false, "still off in the next fight: stays closed");
+say(false, true);
 alert.settings.protectionSound = true;
 say(true);
 eq(run.isActive(), true, "back on, then off again: a new alert");

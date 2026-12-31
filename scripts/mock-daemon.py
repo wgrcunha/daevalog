@@ -100,7 +100,8 @@ def state():
 
 def protection_msg():
     """Your Light of Protection: on for 12 s, off for 8."""
-    return {"type": "protection", "missing": (time.time() - start) % 20 >= 12}
+    on = (time.time() - start) % 20 < 12
+    return {"type": "protection", "missing": not on, "on": on}
 
 
 def send_all(msg):

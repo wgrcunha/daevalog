@@ -346,7 +346,7 @@ Item {
                         width: parent.width
                         wrapMode: Text.WordWrap
                         color: AppTheme.dim
-                        text: "An alert while you play a Cleric and your Light of Protection is off: anywhere in an instance, and only in a fight elsewhere. Another Cleric's counts, and so does a Chanter's Undefeated Mantra. If the meter started mid-session, it waits until the game says what you have on. Move it in Customize."
+                        text: "An alert while you play a Cleric and your Light of Protection is off: anywhere in a dungeon or raid, and only in a fight elsewhere. Another Cleric's counts, and so does a Chanter's Undefeated Mantra. If the meter started mid-session, it waits until the game says what you have on. Move it in Customize."
                     }
                     Option {
                         topPadding: 4

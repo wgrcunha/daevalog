@@ -22,6 +22,8 @@ Item {
     property var pvp: []
     // Your Light of Protection is off (daemon/src/buffs.rs).
     property bool protectionMissing: false
+    // It's known to be on.
+    property bool protectionOn: false
     // Hidden cube spots the meter has seen, by the game's map id: [[x, y, z], ...].
     property var cubeSpots: ({})
     // Cubes in range lately, not seen opened: [{ id, map, x, y, at }]; each goes after 5 minutes.
@@ -146,6 +148,7 @@ Item {
             break;
         case "protection":
             client.protectionMissing = msg.missing;
+            client.protectionOn = msg.on;
             break;
         case "fightSaved":
             client.fightSaved(msg.fight);
@@ -174,6 +177,7 @@ Item {
             if (connected) return;
             client.state = null;
             client.protectionMissing = false;
+            client.protectionOn = false;
         }
     }
 

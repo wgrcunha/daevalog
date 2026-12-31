@@ -333,6 +333,10 @@ fn main() -> Result<()> {
         let parse_done = parse_done.clone();
         let mut dispatcher = Dispatcher::new(storage.clone(), skills, npcs, ping, dot_ids);
         dispatcher.replay = replay;
+        dispatcher.on_unlock = {
+            let buffs = buffs.clone();
+            Box::new(move || buffs.lock().forget())
+        };
         std::thread::Builder::new()
             .name("parse".into())
             .spawn(move || {
@@ -426,7 +430,6 @@ fn main() -> Result<()> {
             force_send.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         let capture = status.lock().clone();
-        let locked = capture.locked;
         characters.update(&storage, capture.game_running, now_ms());
         // The game's word on your server, else your last-played character's: right after
         // a restart mid-session the game hasn't said, and pets and faction must not wait.
@@ -451,7 +454,7 @@ fn main() -> Result<()> {
         {
             let mut b = buffs.lock();
             let now = if replay { b.last_frame_ms } else { now_ms() };
-            if b.update(&storage, locked, now) || forced {
+            if b.update(&storage, now) || forced {
                 let line = serde_json::to_string(&b.message())?;
                 if args.print {
                     println!("{line}");

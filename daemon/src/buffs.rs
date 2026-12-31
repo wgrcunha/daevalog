@@ -1,6 +1,4 @@
-//! What every player in sight has on, and from it whether your Light of
-//! Protection is off. The records and their layouts are A2Tools'
-//! `capture::abnormal`; docs/buffs.md says what is assumed about them.
+//! Tracks what players have on, to tell when your Light of Protection is off (docs/buffs.md).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -18,7 +16,8 @@ const FIGHT_MS: i64 = 10_000;
 const LAPSED_MS: i64 = 2_000;
 /// Adds the clock difference is taken from.
 const CLOCK_SAMPLES: usize = 32;
-const ENTITY_IDS: std::ops::RangeInclusive<i32> = 100..=9_999_999;
+/// Players can get ids under 100.
+const ENTITY_IDS: std::ops::RangeInclusive<i32> = 1..=9_999_999;
 const MAX_PLAYER_HP: u32 = 50_000_000;
 
 const PLAYER_SPAWN: [u8; 2] = [0x45, 0x36];
@@ -57,15 +56,18 @@ struct Entity {
     /// The game has said whether Light of Protection is on.
     settled: bool,
     dead: bool,
+    /// Spawned as a player, so kept when they die.
+    player: bool,
     /// Since when it has been settled as off.
     missing_since: Option<i64>,
 }
 
 impl Entity {
+    // shortcut: whether the Mantra takes Light of Protection off isn't known, so it counts too.
     fn protected(&self) -> bool {
         self.buffs
             .values()
-            .any(|b| is_light_of_protection(b.abnormal))
+            .any(|b| is_light_of_protection(b.abnormal) || is_undefeated_mantra(b.abnormal))
     }
 
     fn set(&mut self, a: &Applied) {
@@ -98,6 +100,8 @@ impl Entity {
 pub struct Buffs {
     entities: HashMap<i32, Entity>,
     me: Option<i32>,
+    /// Who A2Tools said you are at the last `update`; it hears of a new id after we do.
+    told_me: Option<i32>,
     /// Who you hit, or were hit by, since the last `update`.
     traded_hits: HashSet<i32>,
     fought_ms: Option<i64>,
@@ -105,7 +109,6 @@ pub struct Buffs {
     clock_gaps: VecDeque<i64>,
     /// Capture time of the last frame, the only clock a replay has.
     pub last_frame_ms: i64,
-    was_locked: bool,
     message: Message,
 }
 
@@ -115,6 +118,8 @@ pub struct Message {
     kind: &'static str,
     /// Your Light of Protection is off where you'd want it on.
     pub missing: bool,
+    /// It's known to be on.
+    on: bool,
 }
 
 impl Default for Message {
@@ -122,6 +127,7 @@ impl Default for Message {
         Self {
             kind: "protection",
             missing: false,
+            on: false,
         }
     }
 }
@@ -155,7 +161,11 @@ impl Buffs {
                     self.me = Some(id);
                 }
                 // The game reuses ids, so nothing from before a spawn holds.
-                self.entities.insert(id, Entity::default());
+                let spawned = Entity {
+                    player: true,
+                    ..Entity::default()
+                };
+                self.entities.insert(id, spawned);
                 if let Some(record) = abnormal::parse(packet) {
                     self.apply(record, now);
                 }
@@ -223,7 +233,12 @@ impl Buffs {
             return;
         };
         match flag {
-            1 | 3 => self.entities.entry(id).or_default().die(),
+            1 | 3 => match self.entities.get_mut(&id) {
+                Some(e) if e.player || self.me == Some(id) => e.die(),
+                _ => {
+                    self.entities.remove(&id);
+                }
+            },
             7 => {
                 self.entities.remove(&id);
             }
@@ -274,16 +289,22 @@ impl Buffs {
         }
     }
 
+    /// The game closed its connection: its ids mean nothing in the next one.
+    pub fn forget(&mut self) {
+        *self = Self {
+            last_frame_ms: self.last_frame_ms,
+            message: self.message,
+            ..Self::default()
+        };
+    }
+
     /// Takes who you are and where; true when the message changed.
-    pub fn update(&mut self, storage: &DataStorage, locked: bool, now: i64) -> bool {
-        if self.was_locked && !locked {
-            *self = Self {
-                message: self.message,
-                ..Self::default()
-            };
+    pub fn update(&mut self, storage: &DataStorage, now: i64) -> bool {
+        let told_me = storage.local_player_id().map(|id| id as i32);
+        if self.me.is_none() || told_me != self.told_me {
+            self.me = told_me.or(self.me);
         }
-        self.was_locked = locked;
-        self.me = storage.local_player_id().map(|id| id as i32).or(self.me);
+        self.told_me = told_me;
         self.drop_lapsed(now);
         let is_monster = |id: &i32| storage.is_mob(*id) || storage.is_damage_target(*id);
         if self.traded_hits.drain().any(|id| is_monster(&id)) {
@@ -292,22 +313,13 @@ impl Buffs {
         let cleric = storage.local_profile().class == Some(JobClass::Cleric);
         let wanted = storage.current_dungeon_id() > 0
             || self.fought_ms.is_some_and(|at| now - at < FIGHT_MS);
-        let missing = cleric && wanted && self.is_missing(now);
-        let changed = missing != self.message.missing;
-        self.message.missing = missing;
-        changed
-    }
-
-    fn is_missing(&self, now: i64) -> bool {
-        let Some(own) = self.me.and_then(|me| self.entities.get(&me)) else {
-            return false;
-        };
-        // shortcut: whether the Mantra takes Light of Protection off isn't known, so it counts as covered.
-        let mantra = own.buffs.values().any(|b| is_undefeated_mantra(b.abnormal));
-        !mantra
-            && own
-                .missing_since
-                .is_some_and(|since| now - since >= MISSING_MS)
+        let own = self.me.and_then(|me| self.entities.get(&me));
+        let missing_since = own.and_then(|own| own.missing_since);
+        let before = self.message;
+        self.message.on = own.is_some_and(Entity::protected);
+        self.message.missing =
+            cleric && wanted && missing_since.is_some_and(|since| now - since >= MISSING_MS);
+        self.message != before
     }
 
     pub fn message(&self) -> Message {
@@ -512,7 +524,7 @@ mod tests {
         }
 
         fn missing(&mut self, at: i64) -> bool {
-            self.buffs.update(&self.storage, true, at);
+            self.buffs.update(&self.storage, at);
             self.buffs.message().missing
         }
     }
@@ -590,7 +602,8 @@ mod tests {
         g.see(10_100, added(ME, 6, MANTRA, None, 8_888));
         assert!(!g.missing(20_000));
         g.see(20_000, removed(ME, 6));
-        assert!(g.missing(20_000));
+        assert!(!g.missing(20_000));
+        assert!(g.missing(23_000));
     }
 
     #[test]
@@ -669,8 +682,45 @@ mod tests {
         let mut g = cleric();
         g.see(0, self_record(ME, &[PASSIVE]));
         assert!(g.missing(3_000));
-        assert!(g.buffs.update(&g.storage, false, 4_000));
-        assert!(!g.buffs.message().missing);
+        g.buffs.forget();
         assert!(!g.missing(10_000));
+        // The next connection's records count, even before a tick.
+        g.see(10_000, self_record(ME, &[PASSIVE]));
+        assert!(g.missing(13_000));
+    }
+
+    #[test]
+    fn a_new_id_holds_before_a2tools_hears_of_it() {
+        const NEW_ID: i32 = 57;
+        let mut g = cleric();
+        g.see(0, self_record(ME, &[PASSIVE, TOGGLE]));
+        assert!(!g.missing(100));
+        g.see(200, self_record(NEW_ID, &[PASSIVE]));
+        assert!(!g.missing(300));
+        g.see(400, map_load());
+        g.storage.set_local_player_id(Some(NEW_ID.into()));
+        assert!(!g.missing(500));
+        assert!(g.missing(3_400));
+    }
+
+    #[test]
+    fn says_when_it_is_on_apart_from_when_to_alert() {
+        let mut g = cleric();
+        g.storage.note_map_load(OPEN_WORLD_MAP);
+        g.see(0, self_record(ME, &[PASSIVE]));
+        g.missing(10_000);
+        assert!(!g.buffs.message().on);
+        g.see(10_000, added(ME, 9, TOGGLE, None, ME));
+        g.missing(10_000);
+        assert!(g.buffs.message().on);
+    }
+
+    #[test]
+    fn dead_monsters_are_not_kept() {
+        let mut g = cleric();
+        g.see(0, added(MOB, 1, PASSIVE, None, ME));
+        g.see(1, left_or_died(MOB, 3));
+        g.see(2, left_or_died(MOB + 1, 3));
+        assert!(g.buffs.entities.is_empty());
     }
 }

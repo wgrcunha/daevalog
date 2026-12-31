@@ -1,9 +1,7 @@
 import QtQuick
 import Quickshell
 
-// Your Light of Protection is off (Cleric): in an instance, or in a fight
-// elsewhere (daemon/src/buffs.rs decides). Stays up until the buff is back or
-// it's closed. Turned off on the app's Notifications page.
+// A Cleric's Light of Protection is off; daemon/src/buffs.rs decides when that matters.
 OverlayWidget {
     id: alert
 
@@ -15,6 +13,7 @@ OverlayWidget {
     defaultPos: Qt.point(Math.round((screen ? screen.width : 2560) / 2 - width_ / 2), Math.round(326 * hud))
 
     readonly property bool missing: client.protectionMissing
+    readonly property bool buffOn: client.protectionOn
     // Closed with its ✕, until the buff has been back.
     property bool dismissed: false
     property bool testing: false
@@ -34,7 +33,7 @@ OverlayWidget {
         if (settings.protectionSound) Quickshell.execDetached(["sh", "-c", 'pw-play "$0" 2>/dev/null || paplay "$0"', Quickshell.shellDir + "/sounds/cube.wav"]);
     }
 
-    onMissingChanged: if (!missing) dismissed = false
+    onBuffOnChanged: if (buffOn) dismissed = false
     onDueChanged: if (due) chime()
     Timer {
         id: testTimer

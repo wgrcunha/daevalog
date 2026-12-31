@@ -20,9 +20,9 @@ Item {
     property var characters: null
     // The enemy players around you (daemon/src/pvp.rs): [{ id, name, job, jobKey, combatPower, hp, maxHp, targeted, hittingYou, fought }].
     property var pvp: []
-    // Your Light of Protection is off (daemon/src/buffs.rs).
     // Party frames (daemon/src/party.rs), you included; empty when alone.
     property var party: []
+    // Your Light of Protection is off (daemon/src/buffs.rs).
     property bool protectionMissing: false
     // It's known to be on.
     property bool protectionOn: false

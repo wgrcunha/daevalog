@@ -60,6 +60,9 @@ pub struct Message<'a> {
 #[derive(Default)]
 pub struct Party {
     members: Vec<Member>,
+    connection: u32,
+    /// A2Tools' party when the last connection closed: maybe over since.
+    old_roster: Option<u64>,
     /// You play one.
     cleric: bool,
     /// What turns a replay's times into this computer's; 0 live.
@@ -78,6 +81,10 @@ impl Party {
         if (clock_shift - self.clock_shift).abs() > REPLAY_DRIFT_MS {
             self.clock_shift = clock_shift;
         }
+        if buffs.connection() != self.connection {
+            self.connection = buffs.connection();
+            self.old_roster = Some(storage.party_generation());
+        }
         self.cleric = storage.local_profile().class == Some(JobClass::Cleric);
         let members = self.build(buffs, storage, pvp);
         let changed = members != self.members;
@@ -93,18 +100,19 @@ impl Party {
     }
 
     fn build(&self, buffs: &Buffs, storage: &DataStorage, pvp: &Pvp) -> Vec<Member> {
-        if buffs.party_over() {
-            return Vec::new();
-        }
         let profile = storage.local_profile();
         let own_name = profile.name.unwrap_or_default().trim().to_string();
         let own_class = |given: Option<JobClass>| given.or(profile.class);
         let me = buffs.me();
-        let roster = storage.get_party_members();
+        let mut roster = storage.get_party_members();
+        let without_you = !own_name.is_empty() && !roster.keys().any(|n| n.trim() == own_name);
+        let left_over = self.old_roster == Some(storage.party_generation());
+        if roster.len() < 2 || without_you || (left_over && buffs.party().next().is_none()) {
+            roster.clear();
+        }
         let mut members = Vec::new();
         if roster.is_empty() {
-            let mut ids: Vec<i32> = buffs.party().iter().copied().collect();
-            ids.retain(|&id| Some(id) != me);
+            let mut ids: Vec<i32> = buffs.party().filter(|&id| Some(id) != me).collect();
             // Alone, there's nothing to show.
             if ids.is_empty() {
                 return members;
@@ -264,12 +272,20 @@ mod tests {
         }
 
         fn see(&mut self, frame: Vec<u8>) -> &mut Self {
-            self.buffs.frame(&frame, 1_000);
+            self.see_at(1_000, frame)
+        }
+
+        fn see_at(&mut self, at: i64, frame: Vec<u8>) -> &mut Self {
+            self.buffs.frame(&frame, at);
             self
         }
 
         fn members(&mut self) -> Vec<Member> {
-            self.buffs.update(&self.storage, 1_000);
+            self.members_at(1_000)
+        }
+
+        fn members_at(&mut self, now: i64) -> Vec<Member> {
+            self.buffs.update(&self.storage, now);
             self.party.update(&self.buffs, &self.storage, &self.pvp, 0);
             self.party.members.clone()
         }
@@ -305,12 +321,41 @@ mod tests {
         assert_eq!(members[1].name, "");
         g.see(hp(FRIEND, 400));
         assert_eq!(g.friend().hp, 400);
+        // Not quite the end record.
+        g.see(frame([0x13, 0x92], &[0, 0, 1]));
+        assert_eq!(g.members().len(), 2);
         g.see(party_ended());
         assert!(g.members().is_empty());
     }
 
     #[test]
-    fn a_roster_gives_everyone_in_order_and_ends_with_the_party() {
+    fn whoever_left_goes_and_the_rest_stay() {
+        let mut g = Game::new();
+        g.see(party_hp(FRIEND, 1, 1)).see(party_hp(8_000, 1, 1));
+        g.see_at(2_000, party_member_left());
+        assert_eq!(g.members_at(3_000).len(), 3);
+        g.see_at(4_000, party_hp(FRIEND, 1, 1));
+        let ids: Vec<_> = g.members_at(32_000).iter().map(|m| m.id).collect();
+        assert_eq!(ids, [ME, FRIEND]);
+    }
+
+    #[test]
+    fn a_roster_from_before_does_not_hide_the_party_you_are_in() {
+        let mut g = Game::new().roster(&["Ariel"]);
+        g.see(party_hp(FRIEND, 1, 1));
+        assert_eq!(g.friend().hp, 1);
+        let mut g = Game::new().roster(&["Someone", "Else"]);
+        assert!(g.members().is_empty());
+        let mut g = Game::new().roster(&["Valiant", "Ariel"]);
+        assert_eq!(g.members().len(), 2);
+        g.buffs.forget();
+        assert!(g.members().is_empty());
+        g.see(party_hp(FRIEND, 1, 1));
+        assert_eq!(g.members().len(), 2);
+    }
+
+    #[test]
+    fn a_roster_gives_everyone_in_order() {
         let mut g = Game::new().roster(&["Valiant", "Ariel", "Lumiel"]);
         let members = g.members();
         let order: Vec<_> = members.iter().map(|m| (&*m.name, m.is_local)).collect();
@@ -323,7 +368,7 @@ mod tests {
         assert!(!members[0].dead && !members[0].away);
         g.see(map_load());
         assert!(g.members()[0].away);
-        g.see(party_ended());
+        g.storage.note_party_left();
         assert!(g.members().is_empty());
     }
 
@@ -362,6 +407,10 @@ mod tests {
         assert_eq!(g.friend().hp, 300);
         g.see(spawned(FRIEND, &[]));
         assert!(!g.friend().away);
+        g.see(left_or_died(FRIEND, 3)).see(left_or_died(FRIEND, 7));
+        assert!(g.friend().dead && g.friend().away);
+        g.see(spawned(FRIEND, &[]));
+        assert_eq!((g.friend().dead, g.friend().hp), (false, -1));
         g.see(party_hp(FRIEND, 0, 1_000));
         assert!(g.friend().dead);
     }

@@ -15,6 +15,8 @@ const FIGHT_MS: i64 = 10_000;
 /// A timer this far past its end was lost, not renewed.
 const LAPSED_MS: i64 = 2_000;
 /// Adds the clock difference is taken from.
+/// After someone leaves the party, how long the rest have to send their HP again.
+const LEFT_PARTY_MS: i64 = 30_000;
 const CLOCK_SAMPLES: usize = 32;
 /// Players can get ids under 100.
 const ENTITY_IDS: std::ops::RangeInclusive<i32> = 1..=9_999_999;
@@ -122,10 +124,12 @@ pub struct Buffs {
     /// The highest HP seen on you: the game never says your max.
     own_max_hp: i64,
     own_name: Option<String>,
-    /// Who the game has sent party HP for, never you.
-    party: HashSet<i32>,
-    /// The game said the party ended; A2Tools keeps its roster.
-    party_over: bool,
+    /// Who the game has sent party HP for, never you, and when it last did.
+    party: HashMap<i32, i64>,
+    /// When someone left the party; the game doesn't say who.
+    member_left_ms: Option<i64>,
+    /// Goes up when the game's connection closes.
+    connection: u32,
     /// Everyone in sight was sent again, so anyone we don't have is out of it.
     seen_map_load: bool,
     left: HashSet<i32>,
@@ -197,9 +201,9 @@ impl Buffs {
                 };
                 self.entities.insert(id, spawned);
                 self.left.remove(&id);
-                if self.me != Some(id) && !self.party.contains(&id) {
-                    self.hps.remove(&id);
-                }
+                let known = self.me == Some(id) || self.party.contains_key(&id);
+                // Someone dead may have revived out of sight; if not, a record says so next.
+                self.hps.retain(|&i, hp| i != id || (known && hp.now > 0));
                 if let Some(record) = abnormal::parse(packet) {
                     self.apply(record, now);
                 }
@@ -220,11 +224,8 @@ impl Buffs {
             LEFT_OR_DIED => self.left_or_died(&mut body),
             HIT => self.hit(&mut body),
             PARTY_HP => self.party_hp(&mut body, now),
-            PARTY_MEMBER_LEFT => self.party.clear(),
-            op if PARTY_ENDED.contains(&op) => {
-                self.party.clear();
-                self.party_over = true;
-            }
+            PARTY_MEMBER_LEFT => self.member_left_ms = Some(now),
+            op if PARTY_ENDED.contains(&op) && packet[at + 2..] == [0, 0] => self.party.clear(),
             _ => {}
         }
         for (id, hp) in hp_records(packet) {
@@ -277,15 +278,21 @@ impl Buffs {
             return;
         };
         match flag {
-            1 | 3 => match self.entities.get_mut(&id) {
-                Some(e) if e.player || self.me == Some(id) || self.party.contains(&id) => e.die(),
-                _ => {
-                    self.entities.remove(&id);
+            1 | 3 => {
+                if let Some(hp) = self.hps.get_mut(&id) {
+                    hp.now = 0;
                 }
-            },
+                let known = self.me == Some(id) || self.party.contains_key(&id);
+                match self.entities.get_mut(&id) {
+                    Some(e) if e.player || known => e.die(),
+                    _ => {
+                        self.entities.remove(&id);
+                    }
+                }
+            }
             7 => {
                 self.entities.remove(&id);
-                if self.party.contains(&id) {
+                if self.party.contains_key(&id) {
                     self.left.insert(id);
                 } else {
                     self.hps.remove(&id);
@@ -320,8 +327,7 @@ impl Buffs {
         if !(1..=MAX_PLAYER_HP).contains(&max) || !(0..=max).contains(&hp) || self.me == Some(id) {
             return;
         }
-        self.party.insert(id);
-        self.party_over = false;
+        self.party.insert(id, now);
         self.hps.insert(
             id,
             Hp {
@@ -372,6 +378,7 @@ impl Buffs {
         *self = Self {
             last_frame_ms: self.last_frame_ms,
             message: self.message,
+            connection: self.connection + 1,
             ..Self::default()
         };
     }
@@ -389,12 +396,12 @@ impl Buffs {
         self.me
     }
 
-    pub fn party(&self) -> &HashSet<i32> {
-        &self.party
+    pub fn party(&self) -> impl Iterator<Item = i32> {
+        self.party.keys().copied()
     }
 
-    pub fn party_over(&self) -> bool {
-        self.party_over
+    pub fn connection(&self) -> u32 {
+        self.connection
     }
 
     pub fn entity(&self, id: i32) -> Option<&Entity> {
@@ -427,10 +434,17 @@ impl Buffs {
         {
             // Another character's max; a first name is the one already playing.
             if self.own_name.replace(name).is_some() {
-                self.own_max_hp = 0;
+                self.own_max_hp = self.me.and_then(|me| self.hp_of(me)).map_or(0, |hp| hp.now);
             }
         }
         self.drop_lapsed(now);
+        if let Some(left) = self
+            .member_left_ms
+            .filter(|left| now - left >= LEFT_PARTY_MS)
+        {
+            self.party.retain(|_, last| *last > left);
+            self.member_left_ms = None;
+        }
         let is_monster = |id: &i32| storage.is_mob(*id) || storage.is_damage_target(*id);
         if self.traded_hits.drain().any(|id| is_monster(&id)) {
             self.fought_ms = Some(now);
@@ -612,6 +626,10 @@ pub mod test_frames {
 
     pub fn party_ended() -> Vec<u8> {
         frame(PARTY_ENDED[0], &[0, 0])
+    }
+
+    pub fn party_member_left() -> Vec<u8> {
+        frame(PARTY_MEMBER_LEFT, &[3])
     }
 
     pub fn hit(target: i32, actor: i32) -> Vec<u8> {

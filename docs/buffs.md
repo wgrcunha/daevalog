@@ -29,7 +29,7 @@ A buff's end is on the server's clock. A buff that was just added started now, s
 
 `daemon/src/party.rs` puts the frames together from the tracker and A2Tools' party roster, and sends them when something changed, at most every 200 ms. Nothing is sent to the game.
 
-Who's in the party comes from the roster, which dungeon and raid parties get. In the open world it comes from the party HP records (`1b 92`), and a member whose name and class the meter hasn't seen shows as "Party member". A2Tools keeps the last roster after a party ends, so the frames go away on the game's own record of the end (`13 92` or `1d 97`).
+Who's in the party comes from the roster, which dungeon and raid parties get. In the open world it comes from the party HP records (`1b 92`), and a member whose name and class the meter hasn't seen shows as "Party member". The frames go away on the game's record of the party's end (`13 92` or `1d 97`). When one member of an open-world party leaves, the game's record (`1f 92`) doesn't give an id we can match, so whoever sends no HP in the next 30 seconds goes; someone still there comes back with their next HP record. After a reconnect, the old roster only counts once a member's HP arrives.
 
 - HP: `1b 92` gives a member's HP and max, `8d` the current HP of anyone in sight, you included. Your max is never sent, so it's the highest HP seen since the meter started, or since you changed character, and its percent has a ~. When a member's HP goes over the max we know, the max is unknown until the next `1b 92`.
 - Away: the game said they went out of sight, or they weren't sent again after a map load. The HP shown is the last one received.
@@ -46,4 +46,4 @@ On a desktop PC, building the frames for 10 members with 20 buffs each took abou
 - A `33 36` list always names the toggle when it's on.
 - Reviving sends an HP record (`8d`). Without one you stay dead to the meter, and it stays quiet, until the next map load.
 - The party's HP records keep coming for members who are out of sight. If they don't, the HP of an away member is old.
-- `13 92` and `1d 97` come every time a party ends. Without one, the last dungeon's party stays on the frames until the next party.
+- `13 92` and `1d 97` come every time a party ends. Without one, the last party stays on the frames until the next one.

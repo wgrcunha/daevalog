@@ -23,36 +23,66 @@ def game_frame(opcode, body):
     return bytes([len(body) + 6, *opcode]) + body
 
 
-def write_capture(path):
+# Known damage record used by A2Tools' additional-hits regression:
+# target 30001, actor 1395, damage 1700, two additional hits of 24.
+HIT = bytes.fromhex("b1ea013600f30a40c0f4007a038000010b199b5f01000000ac52a40d021818")
+SPIRIT_SKILL, CLERIC_SKILL = 16_040_000, 17_040_000
+ACTOR = bytes.fromhex("f30a")
+
+
+def write_pcap(path, chunks):
+    """Each chunk: when (tenths of a second) and the game's bytes."""
     seq = 1
     with path.open("wb") as out:
         out.write(struct.pack("<IHHIIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 1))
-        for i in range(16):
-            # Known damage record used by A2Tools' additional-hits regression:
-            # target 30001, actor 1395, damage 1700, two additional hits of 24.
-            record = bytes.fromhex("b1ea013600f30a40c0f4007a038000010b199b5f01000000ac52a40d021818")
-            data = game_frame((0x04, 0x38), record)
-            data += game_frame((0x00, 0x36), bytes(8))
-            if i == 8:
-                # 1395 heals themselves for 1000.
-                heal = bytes.fromhex("f30a01f30a00") + struct.pack("<I", 17_120_000 * 100) + bytes.fromhex("e807")
-                data += game_frame((0x05, 0x38), heal)
-            if i == 13:
-                # A complete collection, before the subsequent soul pickup.
-                pets = bytes(4) + bytes([1]) + struct.pack("<III", 1002, 0, 0)
-                pets += bytes([1]) + struct.pack("<II", 1002, 0)
-                data += game_frame((0x00, 0x90), pets)
-            if i == 14:
-                data += game_frame((0x0D, 0x90), struct.pack("<BII", 1, 1002, 7))
+        for i, (at, data) in enumerate(chunks):
             ethernet = bytes(12) + b"\x08\x00"
             ip = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 40 + len(data), i, 0x4000, 64, 6, 0,
                              socket.inet_aton("192.0.2.1"), socket.inet_aton("192.0.2.2"))
             tcp = struct.pack("!HHIIBBHHH", 13328, 50000, seq, 1, 0x50, 0x18, 65535, 0, 0)
             frame = ethernet + ip + tcp + data
             # Contemporary epoch seconds catch Windows' 32-bit timeval overflow.
-            out.write(struct.pack("<IIII", 1_790_000_000 + i // 10, i % 10 * 100000, len(frame), len(frame)))
+            out.write(struct.pack("<IIII", 1_790_000_000 + at // 10, at % 10 * 100000, len(frame), len(frame)))
             out.write(frame)
             seq += len(data)
+
+
+def write_capture(path):
+    chunks = []
+    for i in range(16):
+        data = game_frame((0x04, 0x38), HIT)
+        data += game_frame((0x00, 0x36), bytes(8))
+        if i == 8:
+            # 1395 heals themselves for 1000.
+            heal = bytes.fromhex("f30a01f30a00") + struct.pack("<I", 17_120_000 * 100) + bytes.fromhex("e807")
+            data += game_frame((0x05, 0x38), heal)
+        if i == 13:
+            # A complete collection, before the subsequent soul pickup.
+            pets = bytes(4) + bytes([1]) + struct.pack("<III", 1002, 0, 0)
+            pets += bytes([1]) + struct.pack("<II", 1002, 0)
+            data += game_frame((0x00, 0x90), pets)
+        if i == 14:
+            data += game_frame((0x0D, 0x90), struct.pack("<BII", 1, 1002, 7))
+        chunks.append((i, data))
+    write_pcap(path, chunks)
+
+
+def write_protection_capture(path):
+    """A Cleric (1395, named by their own stats) fights on after Light of Protection goes off."""
+    hit = HIT.replace(struct.pack("<I", SPIRIT_SKILL), struct.pack("<I", CLERIC_SKILL))
+    never = 4_102_412_400_000
+    on = ACTOR + bytes([1, 0x13, 9]) + struct.pack("<Iqq", 174_100_301, -1, never)
+    on += ACTOR + bytes([20]) + struct.pack("<IB3f", 17_410_030, 0, 1, 2, 3)
+    chunks = []
+    for i in range(46):
+        data = game_frame((0x04, 0x38), hit) + game_frame((0x00, 0x36), bytes(8))
+        data += game_frame((0x4A, 0x36), ACTOR + bytes(9))
+        if i == 2:
+            data += game_frame((0x2A, 0x38), on)
+        if i == 4:
+            data += game_frame((0x2C, 0x38), ACTOR + bytes([1, 2, 9, 1]))
+        chunks.append((i, data))
+    write_pcap(path, chunks)
 
 
 class Daemon:
@@ -166,6 +196,15 @@ def main():
             if options.snapshot:
                 options.snapshot.write_text(json.dumps(final, sort_keys=True, indent=2), encoding="utf-8")
             print("PASS: real pcap replay, signature lock, exact 27,200 damage, healing, pet frames and clean EOF")
+        finally:
+            daemon.close()
+
+        pcap = root / "protection.pcap"
+        write_protection_capture(pcap)
+        daemon = Daemon(executable, root, ["--pcap", str(pcap), "--realtime"])
+        try:
+            daemon.wait_for(lambda e: e.get("type") == "protection" and e["missing"])
+            print("PASS: a Cleric's missing Light of Protection is reported")
         finally:
             daemon.close()
 

@@ -98,6 +98,12 @@ def state():
             "faction": "elyos", "character": "Asmo"}
 
 
+def protection_msg():
+    """Your Light of Protection: on for 12 s, off for 8."""
+    on = (time.time() - start) % 20 < 12
+    return {"type": "protection", "missing": not on, "on": on}
+
+
 def send_all(msg):
     line = (json.dumps(msg) + "\n").encode()
     with lock:
@@ -154,7 +160,7 @@ def main():
     srv.bind(PATH)
     srv.listen()
     print("mock daemon on", PATH, flush=True)
-    threading.Thread(target=lambda: [send_all(state()) or time.sleep(0.2) for _ in iter(int, 1)], daemon=True).start()
+    threading.Thread(target=lambda: [send_all(state()) or send_all(protection_msg()) or time.sleep(0.2) for _ in iter(int, 1)], daemon=True).start()
     threading.Thread(target=farm, daemon=True).start()
     while True:
         conn, _ = srv.accept()

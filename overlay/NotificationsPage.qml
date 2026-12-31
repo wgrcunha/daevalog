@@ -1,7 +1,7 @@
 import QtQuick
 
 // The app's Notifications page: each kind of in-game alert, with a switch
-// and a test: hidden cubes, and the hourly events.
+// and a test: hidden cubes, the hourly events and a Cleric's missing buff.
 Item {
     id: page
 
@@ -303,6 +303,72 @@ Item {
                             onClicked: page.test({ reminder: "invasion" })
                         }
                     }
+                }
+            }
+        }
+
+        // Light of Protection.
+        Rectangle {
+            width: parent.width
+            height: protectionCol.implicitHeight + 40
+            radius: AppTheme.radius
+            color: AppTheme.card
+            border.color: AppTheme.cardEdge
+
+            Item {
+                x: 20
+                y: 20
+                width: parent.width - 40
+                height: protectionCol.implicitHeight
+
+                Image {
+                    id: protectionIcon
+                    width: 24
+                    height: 24
+                    y: 3
+                    fillMode: Image.PreserveAspectFit
+                    mipmap: true
+                    source: Qt.resolvedUrl("icons/CLERIC.png")
+                }
+                Column {
+                    id: protectionCol
+                    anchors.left: protectionIcon.right
+                    anchors.leftMargin: 18
+                    anchors.right: protectionSwitch.left
+                    anchors.rightMargin: 20
+                    spacing: 8
+                    Label {
+                        text: "Light of Protection (Cleric)"
+                        font.pixelSize: AppTheme.large
+                        font.bold: true
+                    }
+                    Label {
+                        width: parent.width
+                        wrapMode: Text.WordWrap
+                        color: AppTheme.dim
+                        text: "An alert while you play a Cleric and your Light of Protection is off: anywhere in a dungeon or raid, and only in a fight elsewhere. Another Cleric's counts, and so does a Chanter's Undefeated Mantra. If the meter started mid-session, it waits until the game says what you have on. Move it in Customize."
+                    }
+                    Option {
+                        topPadding: 4
+                        opacity: page.settings.notifyProtection ? 1 : 0.4
+                        label: "Play a sound"
+                        note: "A short chime when the alert shows."
+                        on: page.settings.protectionSound
+                        onToggled: page.settings.setProtectionSound(!on)
+                    }
+                    Row {
+                        topPadding: 4
+                        Button {
+                            label: "Test: Light of Protection"
+                            onClicked: page.test({ protection: true })
+                        }
+                    }
+                }
+                Switch {
+                    id: protectionSwitch
+                    anchors.right: parent.right
+                    on: page.settings.notifyProtection
+                    onToggled: page.settings.setNotifyProtection(!on)
                 }
             }
         }

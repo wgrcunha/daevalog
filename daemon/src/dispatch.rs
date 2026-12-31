@@ -63,6 +63,8 @@ pub struct Dispatcher {
     /// the overlay is only re-sent when it changes).
     pub last_parsed_ms: i64,
     pub status: CaptureStatus,
+    /// Called as a connection is let go, before the next one is read.
+    pub on_unlock: Box<dyn Fn() + Send>,
 }
 
 impl Dispatcher {
@@ -88,6 +90,7 @@ impl Dispatcher {
             replay: false,
             last_parsed_ms: 0,
             status: CaptureStatus::default(),
+            on_unlock: Box::new(|| {}),
         }
     }
 
@@ -141,6 +144,7 @@ impl Dispatcher {
         self.streams.clear();
         self.sig_hits.clear();
         self.ping.reset();
+        (self.on_unlock)();
     }
 
     pub fn on_chunk(&mut self, game: &GameState, chunk: Chunk) {

@@ -163,7 +163,7 @@ ShellRoot {
             historyWidget.open = true;
             historyWidget.openFight(id);
         }
-        onTestNotification: e => e.reminder ? eventAlertWidget.test(e.reminder) : cubeAlertWidget.push(e)
+        onTestNotification: e => e.protection ? protectionAlertWidget.test() : e.reminder ? eventAlertWidget.test(e.reminder) : cubeAlertWidget.push(e)
     }
 
     CubeAlert {
@@ -182,6 +182,16 @@ ShellRoot {
         widgetId: "eventAlert"
         settings: settings
         gameRunning: !!(client.capture && client.capture.gameRunning)
+        screen: root.gameScreen
+        editMode: root.editMode
+        wanted: active && (root.alertsShown || appWindow.visible)
+    }
+
+    ProtectionAlert {
+        id: protectionAlertWidget
+        widgetId: "protectionAlert"
+        client: client
+        settings: settings
         screen: root.gameScreen
         editMode: root.editMode
         wanted: active && (root.alertsShown || appWindow.visible)
@@ -224,7 +234,7 @@ ShellRoot {
         screen: root.gameScreen
         active: root.editMode
         // History isn't laid out: it opens on demand, centred.
-        widgets: [meterWidget, skillsWidget, bossWidget, statusWidget, petFarmWidget, kinaWidget, pvpWidget, cubeAlertWidget, eventAlertWidget]
+        widgets: [meterWidget, skillsWidget, bossWidget, statusWidget, petFarmWidget, kinaWidget, pvpWidget, cubeAlertWidget, eventAlertWidget, protectionAlertWidget]
         onDone: root.editMode = false
     }
 

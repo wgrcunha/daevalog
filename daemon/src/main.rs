@@ -1,6 +1,7 @@
 //! Shared capture/parser daemon. Linux uses the existing Unix socket;
 //! Windows uses private stdin/stdout pipes owned by the desktop app.
 
+mod buffs;
 mod capture;
 mod characters;
 mod cubes;
@@ -38,6 +39,7 @@ use anyhow::{Context, Result};
 use parking_lot::Mutex;
 use tracing::{error, info, warn};
 
+use crate::buffs::Buffs;
 use crate::cubes::Cubes;
 use crate::dispatch::{CaptureStatus, Dispatcher};
 use crate::history::History;
@@ -248,16 +250,18 @@ fn main() -> Result<()> {
     let clients = Clients::default();
     let pets = Arc::new(Mutex::new(Pets::load(data_home().join("pets.json"))));
     let cubes = Arc::new(Mutex::new(Cubes::load(data_home().join("cube-spots.json"))));
+    let buffs = Arc::new(Mutex::new(Buffs::default()));
     let mut pvp = pvp::Pvp::default();
     let mut characters =
         characters::Characters::load(data_home().join("characters.json"), servers_json.as_deref());
     {
-        let (pets, cubes) = (pets.clone(), cubes.clone());
+        let (pets, cubes, buffs) = (pets.clone(), cubes.clone(), buffs.clone());
         // shortcut: stamped with the wall clock, so a replayed capture's farming rate is off; fine for live use.
         a2tools::capture::frame_tap::set(Some(Arc::new(move |packet: &[u8]| {
             let now = now_ms();
             pets.lock().frame(packet, now);
             cubes.lock().frame(packet, now);
+            buffs.lock().frame(packet, a2tools::clock::now_ms());
             own_cp::frame(packet);
             kina::frame(packet);
             characters::frame(packet);
@@ -329,6 +333,10 @@ fn main() -> Result<()> {
         let parse_done = parse_done.clone();
         let mut dispatcher = Dispatcher::new(storage.clone(), skills, npcs, ping, dot_ids);
         dispatcher.replay = replay;
+        dispatcher.on_unlock = {
+            let buffs = buffs.clone();
+            Box::new(move || buffs.lock().forget())
+        };
         std::thread::Builder::new()
             .name("parse".into())
             .spawn(move || {
@@ -442,6 +450,17 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string(&pvp.message())?);
             }
             clients.broadcast(&serde_json::to_string(&pvp.message())?);
+        }
+        {
+            let mut b = buffs.lock();
+            let now = if replay { b.last_frame_ms } else { now_ms() };
+            if b.update(&storage, now) || forced {
+                let line = serde_json::to_string(&b.message())?;
+                if args.print {
+                    println!("{line}");
+                }
+                clients.broadcast(&line);
+            }
         }
         let kina = (kina::get(), kina::daily());
         if kina.0 >= 0 && (forced || kina != last_kina) {

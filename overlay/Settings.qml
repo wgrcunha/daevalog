@@ -59,6 +59,9 @@ Item {
     readonly property bool notifyInvasion: adapter.notifyInvasion
     readonly property int eventLead: adapter.eventLead
     readonly property bool eventSound: adapter.eventSound
+    // An alert when you play a Cleric and your Light of Protection is off, and a chime.
+    readonly property bool notifyProtection: adapter.notifyProtection
+    readonly property bool protectionSound: adapter.protectionSound
 
     function widgetPos(id) {
         const w = widgets[id];
@@ -125,6 +128,8 @@ Item {
     function setNotifyInvasion(on) { adapter.notifyInvasion = on; }
     function setEventLead(min) { adapter.eventLead = min; }
     function setEventSound(on) { adapter.eventSound = on; }
+    function setNotifyProtection(on) { adapter.notifyProtection = on; }
+    function setProtectionSound(on) { adapter.protectionSound = on; }
     function setPinnedMonitor(name) { adapter.pinnedMonitor = name; }
     function setGameMonitor(name) {
         if (name && name !== adapter.gameMonitor) adapter.gameMonitor = name;
@@ -176,6 +181,8 @@ Item {
             property bool notifyInvasion: true
             property int eventLead: 3
             property bool eventSound: true
+            property bool notifyProtection: true
+            property bool protectionSound: false
         }
     }
 }

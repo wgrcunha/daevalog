@@ -68,7 +68,7 @@ def write_capture(path):
 
 
 def write_protection_capture(path):
-    """A Cleric (1395, named by their own stats) fights on after Light of Protection goes off."""
+    """A Cleric (1395, named by their own stats) fights on after Light of Protection goes off, with a party member (1396)."""
     hit = HIT.replace(struct.pack("<I", SPIRIT_SKILL), struct.pack("<I", CLERIC_SKILL))
     never = 4_102_412_400_000
     on = ACTOR + bytes([1, 0x13, 9]) + struct.pack("<Iqq", 174_100_301, -1, never)
@@ -81,6 +81,8 @@ def write_protection_capture(path):
             data += game_frame((0x2A, 0x38), on)
         if i == 4:
             data += game_frame((0x2C, 0x38), ACTOR + bytes([1, 2, 9, 1]))
+            # 750 of 1000 HP.
+            data += game_frame((0x1B, 0x92), bytes.fromhex("f40a ee05 e807"))
         chunks.append((i, data))
     write_pcap(path, chunks)
 
@@ -203,6 +205,11 @@ def main():
         write_protection_capture(pcap)
         daemon = Daemon(executable, root, ["--pcap", str(pcap), "--realtime"])
         try:
+            party = daemon.wait_for(lambda e: e.get("type") == "party" and len(e["members"]) == 2)["members"]
+            assert [m["isLocal"] for m in party] == [True, False], party
+            assert (party[1]["id"], party[1]["hp"], party[1]["maxHp"]) == (1396, 750, 1000), party
+            assert party[0]["protection"] == "off" and party[0]["hp"] == -1, party
+            print("PASS: party frames carry a member's HP")
             daemon.wait_for(lambda e: e.get("type") == "protection" and e["missing"])
             print("PASS: a Cleric's missing Light of Protection is reported")
         finally:

@@ -104,6 +104,33 @@ def protection_msg():
     return {"type": "protection", "missing": not on, "on": on}
 
 
+def party_msg():
+    """Party frames: you, then members short of a buff, dead, out of sight, unknown and nameless."""
+    t = time.time() - start
+    now = int(time.time() * 1000)
+
+    def icon(name, seconds=None):
+        left = None if seconds is None else now - int(t % seconds * 1000) + seconds * 1000
+        return {"icon": f"{ICON_BASE}/{name}.png", "endMs": left}
+
+    light = icon("ICON_CL_SKILL_041")
+    # The first is a 404 on the CDN, as some of the game's icon names are.
+    mine = [icon("ICON_CL_SKILL_040_Buff"), icon("ICON_CL_SKILL_009", 20), icon("ICON_CL_SKILL_047", 90)]
+    members = []
+    for i, (pid, name, key, job, _) in enumerate(PLAYERS):
+        top = 21_000 + i * 1_300
+        members.append({"id": pid, "name": name, "job": job, "jobKey": key, "isLocal": pid == LOCAL,
+                        "hp": int(top * (0.7 + 0.3 * math.sin(t / 2 + i))), "maxHp": top, "maxIsApproximate": pid == LOCAL,
+                        "dead": False, "away": False, "protection": "on", "protectionIcon": light, "buffs": mine[:i % 4]})
+    unknown = {"protection": "unknown", "protectionIcon": None, "buffs": []}
+    members[1].update(protection="off")
+    members[3].update(unknown, hp=0, dead=True)
+    members[4].update(protectionIcon=icon("ICON_CH_SKILL_019"))
+    members[5].update(unknown, away=True)
+    members[6].update(unknown, name="", job="", jobKey="", hp=-1, maxHp=0)
+    return {"type": "party", "members": members}
+
+
 def send_all(msg):
     line = (json.dumps(msg) + "\n").encode()
     with lock:
@@ -160,7 +187,7 @@ def main():
     srv.bind(PATH)
     srv.listen()
     print("mock daemon on", PATH, flush=True)
-    threading.Thread(target=lambda: [send_all(state()) or send_all(protection_msg()) or time.sleep(0.2) for _ in iter(int, 1)], daemon=True).start()
+    threading.Thread(target=lambda: [send_all(state()) or send_all(protection_msg()) or send_all(party_msg()) or time.sleep(0.2) for _ in iter(int, 1)], daemon=True).start()
     threading.Thread(target=farm, daemon=True).start()
     while True:
         conn, _ = srv.accept()

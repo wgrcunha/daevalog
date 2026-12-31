@@ -9,6 +9,9 @@
 - Light of Protection alert (Linux): while you play a Cleric, a banner says when your
   Light of Protection is off, anywhere in a dungeon or raid and during fights elsewhere.
   On by default, with an optional chime; both are on the Notifications page
+- Party frames (Linux): a widget with each party member's class, HP, Light of Protection
+  and your other buffs on them with the time left. Dead, away and unknown HP are marked.
+  Off by default: turn it on under Show in Customize
 - Healers who dealt no damage now show in the live meter, the history and Analytics
 - Windows: Daevalog runs on Windows 10/11 x64, looking and working as on Linux:
   the widgets over the game (meter, skills, boss HP, ping, history, pet souls,

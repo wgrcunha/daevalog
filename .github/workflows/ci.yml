@@ -28,6 +28,7 @@ jobs:
       - run: node scripts/test-cube-alert.js
       - run: node scripts/test-event-alert.js
       - run: node scripts/test-protection-alert.js
+      - run: node scripts/test-party-frames.js
       - run: node scripts/test-death-timeline.js
       - run: bash -n overlay/fetch-map.sh
 

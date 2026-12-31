@@ -21,6 +21,7 @@ mod ipc;
 mod kina;
 mod meter;
 mod own_cp;
+mod party;
 mod pets;
 mod pvp;
 mod tcp;
@@ -45,6 +46,7 @@ use crate::dispatch::{CaptureStatus, Dispatcher};
 use crate::history::History;
 use crate::ipc::{Clients, Command};
 use crate::meter::Meter;
+use crate::party::Party;
 use crate::pets::Pets;
 
 const USAGE: &str = "\
@@ -228,6 +230,7 @@ fn main() -> Result<()> {
                 icons::load(&text);
             }
             if let Ok(text) = std::fs::read_to_string(dir.join("abnormals.json")) {
+                icons::load_buffs(&text);
                 storage.set_abnormal_stack_limits(a2tools::capture::abnormal::stack_limits(&text));
             }
         }
@@ -251,6 +254,7 @@ fn main() -> Result<()> {
     let pets = Arc::new(Mutex::new(Pets::load(data_home().join("pets.json"))));
     let cubes = Arc::new(Mutex::new(Cubes::load(data_home().join("cube-spots.json"))));
     let buffs = Arc::new(Mutex::new(Buffs::default()));
+    let mut party = Party::default();
     let mut pvp = pvp::Pvp::default();
     let mut characters =
         characters::Characters::load(data_home().join("characters.json"), servers_json.as_deref());
@@ -456,6 +460,13 @@ fn main() -> Result<()> {
             let now = if replay { b.last_frame_ms } else { now_ms() };
             if b.update(&storage, now) || forced {
                 let line = serde_json::to_string(&b.message())?;
+                if args.print {
+                    println!("{line}");
+                }
+                clients.broadcast(&line);
+            }
+            if party.update(&b, &storage, &pvp, now_ms() - now) || forced {
+                let line = serde_json::to_string(&party.message())?;
                 if args.print {
                     println!("{line}");
                 }

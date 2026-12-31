@@ -7,9 +7,25 @@ const BASE_URL: &str = "https://assets.playnccdn.com/static-aion2-gamedata/resou
 
 /// skill_icons.json: first 4 digits of a skill code -> icon file name.
 static ICON_MAP: OnceLock<HashMap<String, String>> = OnceLock::new();
+/// abnormals.json: abnormal id -> icon file name.
+static BUFF_ICONS: OnceLock<HashMap<u32, String>> = OnceLock::new();
 
 pub fn load(json: &str) {
     let _ = ICON_MAP.set(serde_json::from_str(json).unwrap_or_default());
+}
+
+pub fn load_buffs(json: &str) {
+    let table: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+    let icons = table["abnormals"].as_object().into_iter().flatten();
+    let icons = icons.filter_map(|(id, a)| Some((id.parse().ok()?, a["icon"].as_str()?.into())));
+    let _ = BUFF_ICONS.set(icons.collect());
+}
+
+/// The icon of a buff an active skill gives; None for passives, gear and the like.
+pub fn active_buff_icon(abnormal: u32) -> Option<String> {
+    let name = BUFF_ICONS.get()?.get(&abnormal)?;
+    let class_skill = (110_000_000..200_000_000).contains(&abnormal);
+    (class_skill && !name.contains("Passive")).then(|| format!("{BASE_URL}/{name}.png"))
 }
 
 /// The icon for a skill code, or None for basic attacks and unknown skills.
